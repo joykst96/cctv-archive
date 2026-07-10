@@ -123,4 +123,4 @@ Dockerfile은 의존성 캐시 층에서 더미 `fn main(){}` 을 만듭니다. 
 
 ## 라이선스
 
-hls.js(`server/assets/hls.min.js`)는 Apache-2.0 입니다. 그 외 코드의 라이선스는 원하시는 대로 지정하세요.
+MIT ([LICENSE](LICENSE)). 단, 함께 배포되는 hls.js(`server/assets/hls.min.js`)는 Apache-2.0 입니다.
