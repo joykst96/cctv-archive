@@ -1,0 +1,29 @@
+# ⚠ gitignore는 줄 시작의 #만 주석으로 본다. 인라인 주석(패턴 뒤 #)은 패턴의 일부가 되어
+#   매칭을 깨뜨린다. 그래서 모든 주석은 별도 줄에 둔다.
+
+# 실행본 (템플릿 *.example 만 커밋. 클론 후 복사해 값을 채운다)
+/docker-compose.yml
+/go2rtc/go2rtc.yaml
+
+# 자격증명 (절대 커밋 금지)
+.env
+/secrets/
+
+# TLS 앞단 (선택 사항, 각자 방식대로 — 커밋 안 함)
+/cloudflared/
+
+# 대용량 / 생성물 / 데이터
+/record/
+/archive/
+/server/target/
+.flush-status.json
+
+# 로컬 작업 문서 (시스템·개인 정보 포함)
+/HANDOFF.md
+/cctv-archive-plan.md
+
+# 로컬 개발 환경
+/.claude/
+*.swp
+*~
+.DS_Store

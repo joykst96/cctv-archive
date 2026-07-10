@@ -1,0 +1,29 @@
+# go2rtc 설정.  `cp go2rtc.yaml.example go2rtc.yaml` — 자격증명은 여기 넣지 말고 .env 에.
+#
+# ${VAR} 는 go2rtc가 환경변수(.env)로 치환한다. (/api/streams 가 해석된 URL을 돌려준다)
+#
+# ⚠ API는 인증 없이 해석된 URL을 비밀번호째로 내준다. 그래서 docker-compose 에서
+#    go2rtc 포트를 하나도 열지 않는다. 녹화기는 도커 네트워크로 rtsp://go2rtc:8554/{cam} 에 붙는다.
+#    UI가 필요하면 일시적으로만: docker compose run --rm -p 127.0.0.1:1984:1984 go2rtc
+
+api:
+  listen: ":1984"
+
+rtsp:
+  listen: ":8554"
+
+webrtc:
+  listen: ":8555"
+
+streams:
+  # 스트림 이름 = docker-compose 의 recorder CAM 값 = record/ 아래 디렉터리 이름.
+  # ★ 아래 /stream1 은 Tapo C520WS(이 프로젝트가 검증한 기종)의 경로다.
+  #    다른 카메라는 RTSP 경로가 다르다 — 제조사 문서나 `ffprobe rtsp://…` 로 확인해 바꾼다.
+  cam1:
+    - rtsp://${CAM_USER}:${CAM_PASS}@${CAM1_HOST}:554/stream1
+  cam2:
+    - rtsp://${CAM_USER}:${CAM_PASS}@${CAM2_HOST}:554/stream1
+
+log:
+  level: info
+  format: text

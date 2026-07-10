@@ -1,0 +1,14 @@
+# 빌드 컨텍스트는 프로젝트 루트다 (server/src가 ../../design-token 을 include_str! 한다).
+# 이 파일이 없으면 도커가 record/ 39GB를 데몬으로 보낸다.
+record/
+server/target/
+go2rtc/
+
+# 문서와 개발 산물
+*.md
+.claude/
+.git/
+
+# 자격증명이 빌드 컨텍스트로 들어가면 안 된다
+.env
+secrets/

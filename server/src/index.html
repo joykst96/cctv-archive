@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CCTV 아카이브</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/components.css">
+
+<style>
+  /* 높이를 맞추려면 패딩·테두리가 높이 안에 들어와야 한다. */
+  *, *::before, *::after { box-sizing: border-box; }
+
+  /* 모바일 우선. 넓어지면 가로로 편다. */
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: var(--font-sans);
+    padding: var(--space-12);
+    padding-bottom: max(var(--space-12), env(safe-area-inset-bottom));
+    /* 상단 바 아래 남은 공간에 콘텐츠를 세로로 앉힌다. */
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;   /* 모바일 브라우저 주소창 높이 변화를 흡수 */
+  }
+
+  /* 두 열을 가로지른다. 이게 없으면 왼쪽 열은 영상이, 오른쪽 열은 제목이
+     맨 위에서 시작해 시선이 위로 쏠린다. */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    padding-bottom: var(--space-12);
+    margin-bottom: var(--space-16);
+    border-bottom: 1px solid var(--border);
+  }
+  h1 {
+    margin: 0;
+    font-size: var(--fs-subtitle);
+    font-weight: var(--fw-bold);
+    flex: 1;
+    letter-spacing: -0.01em;
+  }
+  .topbar .now {
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    color: var(--text-dim);
+  }
+
+  /* 모바일: 한 줄로 쌓는다. 넓어지면 영상 왼쪽 / 조작 오른쪽 2열.
+     영상 높이를 묶어서 타임라인이 항상 화면 안에 남게 한다. */
+  .app {
+    display: grid;
+    gap: var(--space-16);
+    grid-template-columns: 1fr;
+    grid-template-areas: "ctl" "vid" "meta";
+    align-content: start;
+  }
+  .ctl { grid-area: ctl; }
+  .vid { grid-area: vid; min-width: 0; }
+  .meta { grid-area: meta; }
+
+  @media (min-width: 64rem) {
+    .app {
+      flex: 1;                       /* 상단 바 아래 남은 높이를 전부 차지하고 */
+      align-content: center;         /* 그 안에서 세로 가운데 */
+      grid-template-columns: minmax(0, 1fr) 21rem;
+      grid-template-areas: "vid ctl" "vid meta";
+      align-items: start;
+    }
+  }
+
+  /* 라벨 높이가 서로 달라도 바닥선이 맞도록 그리드로 세우고 align-items: end. */
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: end;
+    gap: var(--space-8);
+  }
+  @media (min-width: 64rem) {
+    /* 사이드바에서는 세로로 쌓는다. 날짜는 달력이 대신하므로 숨긴다. */
+    .controls { grid-template-columns: 1fr; }
+    .field-date { display: none; }
+  }
+
+  /* 달력은 넓은 화면에서만. 좁은 화면은 OS 기본 날짜 위젯이 더 낫다. */
+  .cal { display: none; }
+  @media (min-width: 64rem) { .cal { display: block; margin-top: var(--space-12); } }
+
+  .cal-head {
+    display: flex; align-items: center; gap: var(--space-8);
+    margin-bottom: var(--space-8);
+  }
+  .cal-title { flex: 1; text-align: center; font-weight: var(--fw-bold); }
+  .cal-head .btn { width: 2.25rem; height: 2.25rem; justify-content: center; padding: 0; }
+
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-2); }
+  .cal-dow {
+    text-align: center; font-size: var(--fs-caption); color: var(--text-dim);
+    padding-bottom: var(--space-4);
+  }
+  .cal-day {
+    aspect-ratio: 1;
+    display: grid; place-items: center;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-mute);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    cursor: default;
+  }
+  /* 녹화가 있는 날만 누를 수 있다. 없는 날은 눌러도 볼 게 없다. */
+  .cal-day[data-has="1"] {
+    color: var(--text);
+    background: var(--tint-ok);
+    cursor: pointer;
+  }
+  .cal-day[data-has="1"]:hover { border-color: var(--border-strong); }
+  .cal-day[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: var(--fw-bold);
+  }
+  .cal-day.blank { visibility: hidden; }
+
+  /* 터치 타깃 44px. min-height가 아니라 height로 못박는다 —
+     input[type=date]는 브라우저마다 고유 높이가 달라 min-height로는 안 맞는다. */
+  .controls .btn,
+  .controls .input,
+  .controls .select {
+    height: 2.75rem;
+    width: 100%;
+  }
+  /* .btn은 inline-flex라 폭을 채우면 글자가 왼쪽에 붙는다. */
+  .controls .btn { justify-content: center; white-space: nowrap; }
+  /* 날짜 입력의 브라우저 기본 장식이 높이를 밀어올리지 못하게 한다. */
+  .controls .input[type="date"] { appearance: none; -webkit-appearance: none; }
+
+  /* PC에서 영상이 뷰포트를 다 먹으면 타임라인이 화면 밖으로 밀린다.
+     높이를 묶고, 그만큼 폭을 줄인다. */
+  .stages {
+    position: relative;   /* 2분할 복귀 버튼의 기준 */
+    display: grid;
+    gap: var(--space-8);
+    margin-inline: auto;
+    width: min(100%, calc(58vh * 16 / 9));
+  }
+
+  /* 더블클릭은 언제나 "한 단계 크게"다. 되돌리는 건 이 버튼이 맡는다. */
+  .stagebtn {
+    position: absolute;
+    top: var(--space-8);
+    right: var(--space-8);
+    z-index: var(--z-base);
+    display: none;
+    background: var(--overlay-strong);
+    border-color: var(--border-strong);
+  }
+  .stages[data-focus] .stagebtn { display: inline-flex; }
+  .stages:fullscreen .stagebtn { display: none; }
+  /* 멀티뷰: 두 대를 나란히. 나란히 서면 전체 높이는 화면 하나분이므로
+     높이 상한(58vh)은 그대로 두고 폭만 두 배까지 허용한다.
+     실제로는 왼쪽 열 폭(100%)이 먼저 걸려서, 화면은 열을 꽉 채운다. */
+  .stages[data-multi="1"] {
+    grid-template-columns: 1fr 1fr;
+    width: min(100%, calc(2 * 58vh * 16 / 9));
+  }
+
+  .stage {
+    position: relative;
+    background: var(--bg-deep);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    aspect-ratio: 16 / 9;   /* 2560×1440 */
+    display: grid;
+    place-items: center;
+  }
+  .stage-slave { display: none; }
+  .stages[data-multi="1"] .stage-slave { display: grid; }
+
+  /* 집중 모드: 더블클릭한 쪽만 남기고 열 전체를 준다. 소리도 그쪽으로 간다.
+     (data-multi 규칙보다 뒤에 와야 이긴다) */
+  .stages[data-focus] {
+    grid-template-columns: 1fr;
+    width: min(100%, calc(58vh * 16 / 9));
+  }
+  .stages[data-focus="master"] .stage-slave { display: none; }
+  .stages[data-focus="slave"] .stage:not(.stage-slave) { display: none; }
+
+  .stages:fullscreen {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    place-content: center;
+    background: #000;
+    padding: 0;
+  }
+  .stages:fullscreen .stage { border: none; border-radius: 0; }
+
+  /* 비어 있으면 빈 알약이 뜬다. */
+  #slavestatus:empty, #drift:empty, #lanelabel:empty, #gaps:empty { display: none; }
+
+  .camtag {
+    position: absolute;
+    top: var(--space-8);
+    left: var(--space-8);
+    padding: var(--space-2) var(--space-8);
+    border-radius: var(--radius-sm);
+    background: var(--overlay-strong);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    color: var(--text);
+    pointer-events: none;
+  }
+
+  video { width: 100%; height: 100%; display: block; background: #000; }
+  /* 슬레이브는 조작 대상이 아니다. 마스터에 종속된 화면일 뿐. */
+  .stage-slave video { pointer-events: none; }
+
+  /* 멀티뷰는 넓은 화면 전용. 1440p 디코더 두 개는 폰에 무리다.
+     (.multi-only는 .controls 이므로 grid로 되살린다) */
+  .multi-only { display: none; }
+  @media (min-width: 64rem) { .multi-only { display: grid; } }
+
+  /* 꾹 누르기를 받는 레이어.
+     아래 3.5rem은 비워둔다 — 거기가 네이티브 컨트롤바(섀도우 DOM)라
+     덮으면 스크럽을 못 한다. */
+  .holdzone {
+    position: absolute;
+    inset: 0 0 3.5rem 0;
+    /* 롱프레스 시 iOS의 영상 저장 팝업과 텍스트 선택을 막는다. */
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+    /* 꾹 누른 채 손가락이 흔들려도 페이지가 스크롤되면 안 된다.
+       touch-action은 터치 시작 시점에 정해지므로 배속이 걸린 뒤에 끌 수는 없다.
+       처음부터 이 영역의 스크롤을 포기한다. */
+    touch-action: none;
+  }
+
+  .holdhint {
+    position: absolute;
+    top: var(--space-12);
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    align-items: center;
+    gap: var(--space-8);
+    padding: var(--space-8) var(--space-16);
+    border-radius: var(--radius-pill);
+    background: var(--overlay-strong);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-bold);
+    pointer-events: none;
+  }
+  .holdhint[data-on="1"] { display: flex; }
+
+  .statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8);
+    margin: var(--space-12) 0;
+  }
+
+  /* ── 타임라인 ── */
+  .timeline { margin: var(--space-12) 0; user-select: none; -webkit-user-select: none; }
+
+  .tl-track {
+    position: relative;
+    height: 2.75rem;              /* 터치 타깃 */
+    background: var(--panel-2);   /* 기록 없음 */
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    cursor: crosshair;
+    touch-action: none;           /* 핀치·드래그를 우리가 처리한다 */
+  }
+  /* 카메라마다 공백이 다르다. 한 줄로 합치면 "cam2만 놓친 구간"이
+     "둘 다 없는 구간"으로 읽힌다. 트랙 높이는 그대로 두고 레인만 나눈다. */
+  .tl-rec  { position: absolute; background: var(--tint-ok); }
+  .tl-gap  { position: absolute; background: var(--err); }
+  .tl-gap[data-kind="restart"] { background: var(--warn); }
+
+  .lane-a { top: 0; bottom: 0; }
+  .lane-b { display: none; }
+  .tl-track[data-multi="1"] .lane-a { bottom: 50%; }
+  .tl-track[data-multi="1"] .lane-b { display: block; top: 50%; bottom: 0; }
+
+  .tl-lanesplit {
+    position: absolute; left: 0; right: 0; top: 50%; height: 1px;
+    background: var(--border); display: none;
+    z-index: 1;   /* 막대는 render()가 나중에 삽입한다. 명시하지 않으면 선이 묻힌다. */
+  }
+  .tl-track[data-multi="1"] .tl-lanesplit { display: block; }
+  .tl-head {
+    position: absolute; top: -2px; bottom: -2px; width: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 0 1px var(--bg);
+    z-index: 2;   /* 커서는 언제나 맨 위 */
+  }
+
+  .tl-ruler {
+    position: relative;
+    height: 1rem;
+    margin-top: var(--space-4);
+    font-family: var(--font-mono);
+    font-size: 0.625rem;          /* 10px — 눈금 라벨 */
+    color: var(--text-dim);
+  }
+  .tl-tick { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+
+  /* 폰에서 핀치는 정밀하지 않다. 프리셋을 주 조작으로 둔다. */
+  .tl-zooms {
+    display: flex;
+    gap: var(--space-4);
+    margin-top: var(--space-8);
+  }
+  .tl-zooms .btn {
+    flex: 1;                 /* 폰: 5칸이 폭을 나눠 갖는다 */
+    height: 2.75rem;         /* 터치 타깃 */
+    justify-content: center;
+    padding-inline: var(--space-4);
+    font-size: var(--fs-caption);
+  }
+  .tl-zooms .btn[aria-pressed="true"] {
+    background: var(--tint-accent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  @media (min-width: 45rem) {
+    .tl-zooms .btn { flex: 0 0 auto; padding-inline: var(--space-16); }
+  }
+
+  .tl-meta {
+    display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8);
+    margin-top: var(--space-8);
+    font-size: var(--fs-caption); color: var(--text-dim);
+  }
+  .tl-meta .legend { display: inline-flex; align-items: center; gap: var(--space-4); }
+  .tl-meta .swatch { width: 0.75rem; height: 0.75rem; border-radius: var(--radius-sm); display: inline-block; }
+
+  .clock {
+    font-family: var(--font-mono);
+    font-size: var(--fs-title);
+    font-variant-numeric: tabular-nums;
+  }
+  .clock small { font-size: var(--fs-caption); color: var(--text-dim); }
+
+  .rates { display: flex; gap: var(--space-4); }
+  .rates .btn { padding-inline: var(--space-12); }
+  .rates .btn[aria-pressed="true"] {
+    background: var(--tint-accent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .note {
+    color: var(--text-dim);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height);
+  }
+
+  @media (min-width: 45rem) { body { padding: var(--space-24); } }
+
+  /* 태블릿 폭. 64rem 이상에서는 사이드바로 세워지므로 여기까지만 가로로 편다. */
+  @media (min-width: 45rem) and (max-width: 63.999rem) {
+    .controls { grid-template-columns: 10rem 10rem auto 1fr; }
+  }
+</style>
+
+<header class="topbar">
+  <h1>CCTV 아카이브</h1>
+  <span class="now" id="nowlabel"></span>
+  <button id="theme" class="btn btn-ghost btn-sm" type="button">테마</button>
+  <!-- GET이 아니라 POST다. 링크 프리페치나 이미지 태그로 남을 로그아웃시킬 수 없다. -->
+  <form method="post" action="/logout" style="margin:0">
+    <button class="btn btn-ghost btn-sm" type="submit">로그아웃</button>
+  </form>
+</header>
+
+<div class="app">
+
+<section class="ctl">
+  <div class="controls">
+    <label class="field">
+      <span class="label">카메라</span>
+      <!-- 목록은 /cameras.json 에서 온다. 하드코딩하지 않는다. -->
+      <select id="cam" class="select"></select>
+    </label>
+    <label class="field field-date">
+      <span class="label">날짜</span>
+      <input id="date" class="input" type="date">
+    </label>
+    <button id="load" class="btn btn-accent" type="button">불러오기</button>
+  </div>
+
+  <!-- 넓은 화면 전용. 1440p 디코더 두 개는 폰에 무리다. -->
+  <div class="controls multi-only" style="margin-top:var(--space-8)">
+    <label class="field">
+      <span class="label">멀티뷰 (오른쪽)</span>
+      <select id="cam2" class="select"><option value="">끄기</option></select>
+    </label>
+  </div>
+
+  <!-- 넓은 화면 전용. 녹화가 있는 날만 눌린다. -->
+  <div class="cal">
+    <div class="cal-head">
+      <button id="calprev" class="btn btn-ghost" type="button" aria-label="이전 달">‹</button>
+      <span class="cal-title" id="caltitle"></span>
+      <button id="calnext" class="btn btn-ghost" type="button" aria-label="다음 달">›</button>
+    </div>
+    <div class="cal-grid" id="calgrid"></div>
+  </div>
+</section>
+
+<section class="vid">
+<div class="stages" id="stages" data-multi="0">
+  <div class="stage">
+    <video id="v" controls playsinline preload="metadata"></video>
+    <span class="camtag" id="camtag1"></span>
+    <div id="holdzone" class="holdzone"></div>
+    <div id="holdhint" class="holdhint" data-on="0" aria-hidden="true">▶▶ <span id="holdhintrate">4x</span></div>
+  </div>
+  <!-- 슬레이브. 소리 없음, 조작 없음. 마스터의 벽시각을 따라간다. -->
+  <div class="stage stage-slave">
+    <video id="v2" playsinline preload="metadata" muted></video>
+    <span class="camtag" id="camtag2"></span>
+  </div>
+  <button id="unfocus" class="btn btn-ghost btn-sm stagebtn" type="button">⊞ 2분할</button>
+</div>
+
+<div class="timeline">
+  <div class="tl-track" id="tltrack" data-multi="0">
+    <div class="tl-lanesplit"></div>
+    <div class="tl-head" id="tlhead" style="left:-10px"></div>
+  </div>
+  <div class="tl-ruler" id="tlruler"></div>
+  <div class="tl-zooms" id="tlzooms" role="group" aria-label="타임라인 확대">
+    <button class="btn btn-ghost" type="button" data-span="3600">1시간</button>
+    <button class="btn btn-ghost" type="button" data-span="10800">3시간</button>
+    <button class="btn btn-ghost" type="button" data-span="21600">6시간</button>
+    <button class="btn btn-ghost" type="button" data-span="43200">12시간</button>
+    <button class="btn btn-ghost" type="button" data-span="86400" aria-pressed="true">24시간</button>
+  </div>
+  <div class="tl-meta">
+    <span id="tlrange">00:00 – 24:00</span>
+    <span id="lanelabel" class="tag"></span>
+    <span class="legend"><i class="swatch" style="background:var(--tint-ok)"></i>기록</span>
+    <span class="legend"><i class="swatch" style="background:var(--err)"></i>공백</span>
+    <span class="legend"><i class="swatch" style="background:var(--warn)"></i>재시작</span>
+  </div>
+</div>
+
+<div class="clock">
+  <span id="pdt">--:--:--</span>
+  <small id="pos">0초</small>
+</div>
+</section>
+
+<section class="meta">
+  <div class="statusbar">
+    <span id="status" class="badge badge-neutral">대기</span>
+    <span id="gaps" class="tag" title="이 구간에서 녹화가 끊긴 횟수"></span>
+    <span id="slavestatus" class="badge badge-err"></span>
+    <span id="drift" class="tag" title="두 화면의 시각 차이"></span>
+  </div>
+
+  <div class="statusbar">
+    <div class="rates" role="group" aria-label="재생 속도">
+      <button class="btn btn-ghost btn-sm" data-rate="1" aria-pressed="true">1x</button>
+      <button class="btn btn-ghost btn-sm" data-rate="2" aria-pressed="false">2x</button>
+      <button class="btn btn-ghost btn-sm" data-rate="4" aria-pressed="false">4x</button>
+      <button class="btn btn-ghost btn-sm" data-rate="16" aria-pressed="false">16x</button>
+    </div>
+    <label class="field" style="flex-direction:row; align-items:center; gap:var(--space-8)">
+      <span class="label">꾹 누르면</span>
+      <select id="holdrate" class="select btn-sm">
+        <option value="2">2x</option>
+        <option value="4" selected>4x</option>
+        <option value="8">8x</option>
+        <option value="16">16x</option>
+      </select>
+    </label>
+  </div>
+
+  <p class="note">
+    <b>16배속은 데이터를 많이 씁니다</b> — 셀룰러에서는 끊길 수 있습니다.
+    시각을 눌러 이동하는 건 어디서든 빠릅니다.
+  </p>
+</section>
+
+</div><!-- .app -->
+
+<script src="/hls.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+// ── 재생 엔진 ──
+// 카메라 한 대를 나타낸다. 멀티뷰에서는 이걸 두 개 만든다.
+//
+// iPhone Safari는 오랫동안 MSE가 없어 hls.js가 동작하지 않는다(iOS 17.1+의
+// ManagedMediaSource부터 가능). 대신 네이티브 HLS가 m3u8을 직접 재생한다.
+// 두 경로에서 PDT를 꺼내는 방법이 다르므로 wallclockAt()으로 감싼다.
+function createPlayer(el, hooks = {}) {
+  const p = { el, hls: null, frag: null, native: false };
+
+  p.destroy = () => {
+    if (p.hls) { p.hls.destroy(); p.hls = null; }
+    p.frag = null;
+    el.removeAttribute('src');
+    el.load();
+  };
+
+  p.load = (url) => {
+    p.destroy();
+    if (window.Hls && Hls.isSupported()) {
+      p.native = false;
+      p.hls = new Hls({ enableWorker: true });
+      p.hls.loadSource(url);
+      p.hls.attachMedia(el);
+      p.hls.on(Hls.Events.LEVEL_LOADED, (_, d) =>
+        hooks.onReady?.(`${(d.details.totalduration / 3600).toFixed(1)}시간 분량`));
+      p.hls.on(Hls.Events.FRAG_CHANGED, (_, d) => { p.frag = d.frag; hooks.onFrag?.(d.frag); });
+      p.hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) hooks.onError?.('재생 오류'); });
+    } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
+      p.native = true;
+      el.src = url;
+      el.addEventListener('loadedmetadata', () => hooks.onReady?.(`${(el.duration / 3600).toFixed(1)}시간 분량`), { once: true });
+      el.addEventListener('error', () => hooks.onError?.('재생 오류'), { once: true });
+    } else {
+      hooks.onError?.('이 브라우저는 재생을 지원하지 않습니다');
+    }
+  };
+
+  p.fragments = () => {
+    if (p.native || !p.hls || !p.hls.levels || !p.hls.levels.length) return null;
+    const lvl = p.hls.levels[p.hls.currentLevel >= 0 ? p.hls.currentLevel : 0];
+    return lvl && lvl.details ? lvl.details.fragments : null;
+  };
+
+  /// 재생 위치(초) → 벽시계 시각. 없으면 null.
+  p.wallclockAt = (t) => {
+    if (p.native) {
+      const start = el.getStartDate ? el.getStartDate() : null;
+      if (!start || isNaN(start)) return null;
+      return new Date(start.getTime() + t * 1000);
+    }
+    if (!p.frag || p.frag.programDateTime == null) return null;
+    return new Date(p.frag.programDateTime + (t - p.frag.start) * 1000);
+  };
+
+  /// 벽시계(ms) → 재생 위치(초).
+  ///
+  /// 단순 뺄셈이면 안 된다. ffmpeg 재시작 지점에서 잃어버린 시간만큼 미디어
+  /// 타임라인이 앞당겨져 있다. hls.js는 프래그먼트마다 programDateTime과 start를
+  /// 들고 있으므로 그걸로 정확히 찾는다.
+  p.mediaTimeAt = (wallMs) => {
+    const frags = p.fragments();
+    if (frags && frags.length) {
+      let lo = 0, hi = frags.length - 1, hit = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (frags[mid].programDateTime <= wallMs) { hit = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      const f = frags[hit];
+      return f.start + clamp((wallMs - f.programDateTime) / 1000, 0, f.duration);
+    }
+    // 네이티브 HLS: 프래그먼트 목록을 볼 수 없다. 재시작 구간이 있으면 오차가 생긴다.
+    const start = el.getStartDate ? el.getStartDate() : null;
+    if (!start || isNaN(start)) return null;
+    return clamp((wallMs - start.getTime()) / 1000, 0, el.duration || 0);
+  };
+
+  return p;
+}
+
+function ok(msg) { $('status').textContent = msg; $('status').className = 'badge badge-ok'; }
+function fail(msg) { $('status').textContent = msg; $('status').className = 'badge badge-err'; }
+
+// 마스터. 재생·스크럽·배속은 전부 여기에 건다.
+const master = createPlayer($('v'), {
+  onReady: ok,
+  onError: fail,
+  // f.cc는 이 프래그먼트 앞의 불연속(녹화 끊김) 횟수.
+  onFrag: (f) => { $('gaps').textContent = f.cc ? `끊김 ${f.cc}회` : ''; },
+});
+const video = master.el;
+const wallclockAt = (t) => master.wallclockAt(t);
+const mediaTimeAt = (wallMs) => master.mediaTimeAt(wallMs);
+
+// 슬레이브. 소리 없음, 조작 없음. 마스터의 벽시각을 따라간다.
+const slave = createPlayer($('v2'), {
+  onError: (m) => { $('slavestatus').textContent = `cam2: ${m}`; },
+});
+let multi = false;
+
+function load() {
+  const cam = $('cam').value;
+  const date = $('date').value;          // YYYY-MM-DD
+  if (!date) return;
+  const compact = date.replaceAll('-', '');
+
+  const cam2 = $('cam2').value;
+  multi = Boolean(cam2) && cam2 !== cam;
+
+  // 타임라인 좌표의 원점. 로컬 자정.
+  dayStartMs = new Date(`${date}T00:00:00`).getTime();
+  loadTimeline(cam, compact, multi ? cam2 : null);
+
+  $('status').textContent = '불러오는 중';
+  $('status').className = 'badge badge-neutral';
+  master.load(`/${cam}/${compact}/index.m3u8`);
+
+  $('stages').dataset.multi = multi ? '1' : '0';
+  $('nowlabel').textContent = multi ? `${cam} + ${cam2} · ${date}` : `${cam} · ${date}`;
+  $('slavestatus').textContent = '';
+  if (multi) slave.load(`/${cam2}/${compact}/index.m3u8`);
+  else slave.destroy();
+
+  setFocus(null);   // 소리는 마스터, 배치는 2분할로 되돌린다
+}
+
+// ── 마스터/슬레이브 동기화 ──
+//
+// 두 <video>는 각자 시계를 갖는다. 같은 벽시각에 맞춰도 시간이 지나면 어긋난다.
+// PDT가 있으니 언제든 두 쪽의 벽시각을 비교할 수 있다.
+//
+// **작은 어긋남을 seek으로 고치면 안 된다.** seek 한 번이 2MB 프래그먼트를 다시 받는다.
+// 큰 어긋남만 seek하고, 나머지는 재생 속도를 아주 살짝 틀어 스르르 흡수한다.
+const SYNC_SEEK_SEC = 0.4;    // 이보다 벌어지면 seek
+const SYNC_NUDGE_MAX = 0.05;  // 속도 보정 폭 (±5%)
+
+function syncSlave() {
+  if (!multi) { $('drift').textContent = ''; return; }
+  const s = slave.el;
+  if (video.paused) { if (!s.paused) s.pause(); return; }
+
+  const mw = master.wallclockAt(video.currentTime);
+  const sw = slave.wallclockAt(s.currentTime);
+  if (!mw) return;
+
+  if (!sw) {                       // 아직 프래그먼트를 못 받았다
+    const t = slave.mediaTimeAt(mw.getTime());
+    if (t != null) s.currentTime = t;
+    return;
+  }
+
+  const drift = (sw.getTime() - mw.getTime()) / 1000;   // 양수면 슬레이브가 앞섰다
+  $('drift').textContent = `차이 ${Math.abs(drift).toFixed(2)}초`;
+  if (Math.abs(drift) > SYNC_SEEK_SEC) {
+    const t = slave.mediaTimeAt(mw.getTime());
+    if (t != null) s.currentTime = t;
+    s.playbackRate = video.playbackRate;
+  } else {
+    s.playbackRate = video.playbackRate * (1 - clamp(drift, -SYNC_NUDGE_MAX, SYNC_NUDGE_MAX));
+  }
+  if (s.paused) s.play().catch(() => {});
+}
+
+// ── 집중 모드 (더블클릭) ──
+//
+// 멀티뷰에서 한 쪽을 더블클릭하면 그 화면이 열 전체를 갖고 소리를 가져간다.
+// 단일 뷰에서는 커질 데가 없으므로 전체화면으로 간다.
+//
+// 재생 조작은 언제나 마스터에 건다. 슬레이브는 따라올 뿐이다.
+// 그래서 꾹누르기 레이어를 **보이는 무대로 옮긴다** — 그러지 않으면 집중한 화면 위에서
+// 탭도 배속도 먹지 않는다.
+let focused = null;   // null | 'master' | 'slave'
+const stageOf = (which) => (which === 'slave' ? $('v2') : $('v')).parentElement;
+
+function setFocus(which) {
+  focused = multi ? which : null;
+  const st = $('stages');
+  if (focused) st.dataset.focus = focused; else delete st.dataset.focus;
+
+  const speaker = focused === 'slave' ? slave.el : video;
+  video.muted = video !== speaker;
+  slave.el.muted = slave.el !== speaker;
+
+  const stage = stageOf(focused ?? 'master');
+  stage.appendChild($('holdzone'));
+  stage.appendChild($('holdhint'));
+  updateCamTags();
+}
+
+function updateCamTags() {
+  const cam = $('cam').value, cam2 = $('cam2').value;
+  $('camtag1').textContent = video.muted ? cam : `${cam} 🔊`;
+  $('camtag2').textContent = slave.el.muted ? cam2 : `${cam2} 🔊`;
+}
+
+function toggleFullscreen() {
+  const st = $('stages');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else st.requestFullscreen?.().catch(() => {});
+}
+
+// 더블클릭은 언제나 한 단계 크게 간다: 2분할 → 집중 → 전체화면.
+// 전체화면에서의 더블클릭이 전체화면을 푸는 것은 모든 플레이어의 관례라 따르되,
+// 2분할이 아니라 **집중 상태로** 돌아온다. 한 번에 한 단계씩만 움직인다.
+for (const which of ['master', 'slave']) {
+  stageOf(which).addEventListener('dblclick', () => {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    if (!multi || focused === which) { toggleFullscreen(); return; }
+    setFocus(which);
+  });
+}
+
+// 되돌리기는 버튼으로만.
+$('unfocus').addEventListener('dblclick', (e) => e.stopPropagation());
+$('unfocus').onclick = () => setFocus(null);
+
+setInterval(syncSlave, 1000);
+// 마스터가 움직인 직후에는 1초를 기다리지 않는다.
+video.addEventListener('seeked', syncSlave);
+video.addEventListener('play', syncSlave);
+video.addEventListener('pause', syncSlave);
+video.addEventListener('ratechange', syncSlave);
+
+const fmt = new Intl.DateTimeFormat('ko-KR', {
+  hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+video.addEventListener('timeupdate', () => {
+  $('pos').textContent = `${video.currentTime.toFixed(0)}초`;
+  const t = wallclockAt(video.currentTime);
+  if (scrubSec == null) $('pdt').textContent = t ? fmt.format(t) : '--:--:--';
+  updateView();
+});
+
+// ── 배속 ──
+// baseRate는 사용자가 버튼으로 고른 값. 꾹 누르는 동안만 holdRate로 덮고 떼면 되돌린다.
+let baseRate = 1;
+let holding = false;
+
+function setBaseRate(r) {
+  baseRate = r;
+  if (!holding) video.playbackRate = r;
+  document.querySelectorAll('.rates .btn').forEach((o) =>
+    o.setAttribute('aria-pressed', String(Number(o.dataset.rate) === r)));
+}
+document.querySelectorAll('.rates .btn').forEach((b) => {
+  b.onclick = () => setBaseRate(Number(b.dataset.rate));
+});
+
+// ── 꾹 누르면 배속 ──
+// 짧게 누르면 재생/일시정지, HOLD_MS 넘게 누르고 있으면 임시 배속.
+// 배속 중에는 손가락이 어디로 움직이든 상관없다 — 떼야 풀린다.
+// 크게 움직인 채 떼면 탭으로 치지 않는다(스와이프를 재생/정지로 오해하면 안 된다).
+const HOLD_MS = 300;
+const TAP_MAX_PX = 10;
+
+const holdzone = $('holdzone');
+const holdhint = $('holdhint');
+const holdrate = $('holdrate');
+let timer = null;
+let origin = null;
+let moved = false;
+
+holdrate.value = localStorage.getItem('holdRate') || '4';
+holdrate.onchange = () => {
+  localStorage.setItem('holdRate', holdrate.value);
+  $('holdhintrate').textContent = holdrate.value + 'x';
+};
+$('holdhintrate').textContent = holdrate.value + 'x';
+
+function engage() {
+  holding = true;
+  video.playbackRate = Number(holdrate.value);
+  holdhint.dataset.on = '1';
+  if (video.paused) video.play().catch(() => {});
+}
+
+function release() {
+  clearTimeout(timer);
+  timer = null;
+  origin = null;
+  if (!holding) return false;
+  holding = false;
+  video.playbackRate = baseRate;
+  holdhint.dataset.on = '0';
+  return true;
+}
+
+holdzone.addEventListener('pointerdown', (e) => {
+  if (e.button !== undefined && e.button !== 0) return; // 마우스 우클릭 등은 무시
+  origin = { x: e.clientX, y: e.clientY };
+  moved = false;
+  holdzone.setPointerCapture(e.pointerId);
+  timer = setTimeout(engage, HOLD_MS);
+});
+
+holdzone.addEventListener('pointermove', (e) => {
+  if (!origin || moved) return;
+  if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > TAP_MAX_PX) moved = true;
+});
+
+holdzone.addEventListener('pointerup', () => {
+  const wasHolding = release();
+  if (wasHolding || moved) return;
+  // 짧은 탭 = 재생/일시정지
+  if (video.paused) video.play().catch(() => {}); else video.pause();
+});
+
+// 손가락이 화면 밖으로 나가거나 전화가 오면 배속이 박힌 채로 남으면 안 된다.
+holdzone.addEventListener('pointercancel', release);
+holdzone.addEventListener('lostpointercapture', release);
+window.addEventListener('blur', release);
+// iOS의 영상 저장 팝업 / 데스크톱 우클릭 메뉴 차단
+holdzone.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ── 테마 ──
+$('theme').onclick = () => {
+  const root = document.documentElement;
+  const now = root.dataset.theme
+    || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  root.dataset.theme = now === 'dark' ? 'light' : 'dark';
+};
+
+// ── 타임라인 = 재생바 ──
+//
+// 확대하면 재생 커서를 화면 가운데 고정하고 타임라인이 그 밑을 지나간다.
+// 드래그는 창을 미는 것이 아니라 **재생 위치를 옮기는 것**이다.
+// 다만 드래그 내내 seek을 걸면 프래그먼트를 2MB씩 계속 받는다. 손을 뗄 때 한 번만 건다.
+const DAY = 86400;
+const MIN_SPAN = 60;        // 1분보다 더는 확대하지 않는다
+const MIN_GAP_PX = 3;       // 24시간을 360px에 펴면 1px = 240초. 21.7초 공백은 0.09px다.
+
+const track = $('tltrack');
+const ruler = $('tlruler');
+const head = $('tlhead');
+const zoomButtons = [...$('tlzooms').querySelectorAll('.btn')];
+let timeline = null;        // {cam, first, last, gaps:[{from,to,kind}]}
+let timeline2 = null;       // 멀티뷰 상대. null이면 레인 하나.
+let dayStartMs = 0;         // 선택한 날짜의 자정 (로컬)
+let spanSec = DAY;          // 확대 정도
+let scrubSec = null;        // 드래그 중인 목표 시각. null이면 영상을 따라간다.
+let v0 = 0, v1 = DAY;       // 지금 그려지는 구간
+
+const xOf = (sec, w) => (sec - v0) / (v1 - v0) * w;
+const secOf = (x, w) => v0 + x / w * (v1 - v0);
+
+/// 지금 커서가 가리키는 시각(자정으로부터 초). 드래그 중이면 그 목표.
+function currentSec() {
+  if (scrubSec != null) return scrubSec;
+  const t = wallclockAt(video.currentTime);
+  return t ? (t.getTime() - dayStartMs) / 1000 : null;
+}
+
+function hhmm(sec) {
+  const s = Math.round(sec);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600) % 24)}:${p(Math.floor(s / 60) % 60)}` +
+         (spanSec < 1800 ? `:${p(((s % 60) + 60) % 60)}` : '');
+}
+
+/// 확대 상태면 커서를 가운데 고정하고 구간을 커서 기준으로 잡는다.
+/// 하루 전체를 볼 때는 고정할 필요가 없다 — 이미 다 보인다.
+function updateView() {
+  const cur = currentSec();
+  if (spanSec >= DAY || cur == null) { v0 = 0; v1 = DAY; }
+  else { v0 = cur - spanSec / 2; v1 = cur + spanSec / 2; }
+  render();
+}
+
+/// 카메라 하나의 기록 구간과 공백을 한 레인에 그린다.
+function drawLane(tl, lane, w, camName) {
+  const rec = document.createElement('div');
+  rec.className = `tl-rec ${lane}`;
+  const left = xOf(tl.first, w);
+  rec.style.left = left + 'px';
+  rec.style.width = Math.max(0, xOf(tl.last, w) - left) + 'px';
+  track.insertBefore(rec, head);
+
+  for (const g of tl.gaps) {
+    const x = xOf(g.from, w);
+    const wid = Math.max(MIN_GAP_PX, xOf(g.to, w) - x);
+    if (x + wid < 0 || x > w) continue;
+    const d = document.createElement('div');
+    d.className = `tl-gap ${lane}`;
+    d.dataset.kind = g.kind;
+    d.style.left = x + 'px';
+    d.style.width = wid + 'px';
+    d.title = `${camName} ${hhmm(g.from)} · ${(g.to - g.from).toFixed(1)}초 ` +
+              (g.kind === 'restart' ? '재시작' : '공백');
+    track.insertBefore(d, head);
+  }
+}
+
+function render() {
+  if (!timeline) return;
+  const w = track.clientWidth;
+
+  track.querySelectorAll('.tl-rec, .tl-gap').forEach((n) => n.remove());
+  track.dataset.multi = timeline2 ? '1' : '0';
+  drawLane(timeline, 'lane-a', w, timeline.cam);
+  if (timeline2) drawLane(timeline2, 'lane-b', w, timeline2.cam);
+  $('lanelabel').textContent = timeline2 ? `위 ${timeline.cam} / 아래 ${timeline2.cam}` : '';
+
+  // 눈금: 화면 폭에 10개 이하가 오도록 간격을 고른다
+  const steps = [60, 300, 900, 1800, 3600, 10800, 21600];
+  const step = steps.find((s) => (v1 - v0) / s <= 10) ?? 21600;
+  ruler.innerHTML = '';
+  for (let t = Math.ceil(v0 / step) * step; t <= v1; t += step) {
+    const el = document.createElement('span');
+    el.className = 'tl-tick';
+    el.style.left = xOf(t, w) + 'px';
+    el.textContent = hhmm(t);
+    ruler.appendChild(el);
+  }
+
+  const cur = currentSec();
+  if (cur == null) { head.style.display = 'none'; }
+  else {
+    const x = xOf(cur, w);
+    head.style.display = (x < -1 || x > w + 1) ? 'none' : '';
+    head.style.left = x + 'px';
+  }
+  $('tlrange').textContent = `${hhmm(v0)} – ${hhmm(v1)}`;
+
+  // 핀치나 휠로 프리셋을 벗어나면 어떤 버튼도 눌린 상태가 아니다.
+  zoomButtons.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.span) === spanSec)));
+}
+
+zoomButtons.forEach((b) => {
+  b.onclick = () => { spanSec = Number(b.dataset.span); updateView(); };
+});
+
+function zoom(factor) {
+  spanSec = clamp(spanSec * factor, MIN_SPAN, DAY);
+  updateView();
+}
+
+function seekToSecondOfDay(sec) {
+  const t = mediaTimeAt(dayStartMs + sec * 1000);
+  // 영상이 아직 없거나 이미 그 자리면 'seeked'가 안 온다. 커서를 놓아준다.
+  if (t == null || Math.abs(video.currentTime - t) < 0.05) {
+    scrubSec = null;
+    updateView();
+    return;
+  }
+  video.currentTime = t;
+}
+
+// ── 조작: 탭 = 점프, 드래그 = 스크럽(테이프를 끄는 느낌), 휠/핀치 = 확대 ──
+const pointers = new Map();
+let dragFrom = null;   // {x, sec, moved}
+let pinchFrom = null;
+
+track.addEventListener('pointerdown', (e) => {
+  track.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, e.clientX);
+  if (pointers.size === 1) {
+    dragFrom = { x: e.clientX, sec: currentSec() ?? DAY / 2, moved: false };
+  } else if (pointers.size === 2) {
+    pinchFrom = { dist: Math.abs([...pointers.values()][0] - [...pointers.values()][1]), span: spanSec };
+    dragFrom = null;
+  }
+});
+
+track.addEventListener('pointermove', (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, e.clientX);
+
+  if (pointers.size === 2 && pinchFrom) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.max(1, Math.abs(a - b));
+    spanSec = clamp(pinchFrom.span * (pinchFrom.dist / dist), MIN_SPAN, DAY);
+    updateView();
+    return;
+  }
+  if (pointers.size === 1 && dragFrom) {
+    const dx = e.clientX - dragFrom.x;
+    if (Math.abs(dx) > 6) dragFrom.moved = true;
+    if (!dragFrom.moved) return;
+    // 테이프를 왼쪽으로 끌면 나중 시각이 가운데로 온다.
+    scrubSec = clamp(dragFrom.sec - dx / track.clientWidth * spanSec, 0, DAY);
+    updateView();
+    $('pdt').textContent = fmt.format(new Date(dayStartMs + scrubSec * 1000));
+  }
+});
+
+function endPointer(e) {
+  const drag = pointers.size === 1 ? dragFrom : null;
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinchFrom = null;
+  if (pointers.size > 0) return;
+
+  if (drag && !drag.moved) {
+    // 탭: 누른 자리로 점프
+    const rect = track.getBoundingClientRect();
+    scrubSec = clamp(secOf(e.clientX - rect.left, track.clientWidth), 0, DAY);
+    updateView();
+  }
+  dragFrom = null;
+  // 여기서 한 번만 seek한다. 드래그 내내 걸면 2MB 프래그먼트를 계속 받는다.
+  if (scrubSec != null) seekToSecondOfDay(scrubSec);
+}
+track.addEventListener('pointerup', endPointer);
+track.addEventListener('pointercancel', endPointer);
+
+track.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoom(e.deltaY > 0 ? 1.25 : 0.8);
+}, { passive: false });
+
+// seek이 끝나면 커서를 다시 영상에 맡긴다.
+video.addEventListener('seeked', () => { scrubSec = null; updateView(); });
+
+new ResizeObserver(render).observe(track);
+
+async function fetchTimeline(cam, date) {
+  try {
+    const r = await fetch(`/${cam}/${date}/timeline.json`);
+    if (!r.ok) throw new Error(r.status);
+    return await r.json();
+  } catch {
+    return { cam, first: 0, last: 0, gaps: [] };   // 조각이 없는 날
+  }
+}
+
+async function loadTimeline(cam, date, cam2) {
+  timeline = null;
+  timeline2 = null;
+  const [a, b] = await Promise.all([
+    fetchTimeline(cam, date),
+    cam2 ? fetchTimeline(cam2, date) : Promise.resolve(null),
+  ]);
+  timeline = a;
+  timeline2 = b;
+  spanSec = DAY;
+  scrubSec = null;
+  updateView();
+}
+
+// ── 카메라 목록 ──
+// 서버가 record/ 를 훑어 알려준다. 카메라를 늘리려면 디렉터리를 하나 더 만들면 된다.
+let catalog = [];
+const isoDate = (yyyymmdd) => `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+
+function applyDates() {
+  const c = catalog.find((x) => x.name === $('cam').value) ?? catalog[0];
+  if (!c || !c.dates.length) return;
+  $('date').min = isoDate(c.dates[0]);
+  $('date').max = isoDate(c.dates[c.dates.length - 1]);
+  // 고른 카메라에 그 날짜가 없으면 가장 최근 날짜로
+  if (!c.dates.includes($('date').value.replaceAll('-', ''))) {
+    $('date').value = isoDate(c.dates[c.dates.length - 1]);
+  }
+}
+
+// ── 달력 (넓은 화면) ──
+// 녹화가 있는 날만 누를 수 있다. 그 목록은 /cameras.json 이 준다.
+// `#date` 입력이 여전히 유일한 진실이고, 달력은 그 값을 쓴다.
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+let calYear = 0, calMonth = 0;   // calMonth는 0-based
+
+function recordedDates() {
+  const c = catalog.find((x) => x.name === $('cam').value) ?? catalog[0];
+  return new Set(c ? c.dates : []);
+}
+
+function renderCal() {
+  if (!catalog.length) return;
+  const have = recordedDates();
+  const selected = $('date').value.replaceAll('-', '');
+  $('caltitle').textContent = `${calYear}년 ${calMonth + 1}월`;
+
+  const grid = $('calgrid');
+  grid.innerHTML = '';
+  for (const d of DOW) {
+    const el = document.createElement('div');
+    el.className = 'cal-dow';
+    el.textContent = d;
+    grid.appendChild(el);
+  }
+  // 1일이 무슨 요일에서 시작하는지만큼 빈칸을 둔다
+  const firstDow = new Date(calYear, calMonth, 1).getDay();
+  const days = new Date(calYear, calMonth + 1, 0).getDate();
+  for (let i = 0; i < firstDow; i++) {
+    const el = document.createElement('div');
+    el.className = 'cal-day blank';
+    grid.appendChild(el);
+  }
+  for (let day = 1; day <= days; day++) {
+    const key = `${calYear}${String(calMonth + 1).padStart(2, '0')}${String(day).padStart(2, '0')}`;
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'cal-day';
+    el.textContent = day;
+    el.dataset.has = have.has(key) ? '1' : '0';
+    el.disabled = !have.has(key);
+    el.setAttribute('aria-selected', String(key === selected));
+    el.onclick = () => { $('date').value = isoDate(key); renderCal(); load(); };
+    grid.appendChild(el);
+  }
+}
+
+function moveCal(delta) {
+  const d = new Date(calYear, calMonth + delta, 1);
+  calYear = d.getFullYear();
+  calMonth = d.getMonth();
+  renderCal();
+}
+$('calprev').onclick = () => moveCal(-1);
+$('calnext').onclick = () => moveCal(1);
+
+/// 달력을 선택된 날짜의 달로 맞춘다.
+function syncCalToDate() {
+  const v = $('date').value;
+  if (!v) return;
+  calYear = Number(v.slice(0, 4));
+  calMonth = Number(v.slice(5, 7)) - 1;
+  renderCal();
+}
+
+async function loadCameras() {
+  try {
+    const r = await fetch('/cameras.json');
+    if (!r.ok) throw new Error(r.status);
+    catalog = await r.json();
+  } catch (e) {
+    fail(`카메라 목록을 받지 못했다: ${e.message}`);
+    return false;
+  }
+  const sel = $('cam');
+  sel.innerHTML = '';
+  for (const c of catalog) {
+    const o = document.createElement('option');
+    o.value = c.name;
+    o.textContent = `${c.name} (${c.dates.length}일)`;
+    sel.appendChild(o);
+  }
+  if (!catalog.length) { fail('녹화된 카메라가 없다'); return false; }
+
+  // 멀티뷰 상대. 마스터와 같은 카메라는 고를 수 없다.
+  const sel2 = $('cam2');
+  sel2.innerHTML = '<option value="">끄기</option>';
+  for (const c of catalog) {
+    const o = document.createElement('option');
+    o.value = c.name;
+    o.textContent = c.name;
+    sel2.appendChild(o);
+  }
+  syncSlaveOptions();
+
+  applyDates();
+  syncCalToDate();
+  return true;
+}
+
+/// 마스터로 고른 카메라는 슬레이브 목록에서 못 고르게 막는다.
+function syncSlaveOptions() {
+  const sel2 = $('cam2');
+  for (const o of sel2.options) o.disabled = o.value !== '' && o.value === $('cam').value;
+  if (sel2.selectedOptions[0]?.disabled) sel2.value = '';
+}
+
+// ── 시작 ──
+$('cam').onchange = () => { syncSlaveOptions(); applyDates(); syncCalToDate(); load(); };
+$('cam2').onchange = load;
+$('date').onchange = () => { syncCalToDate(); load(); };
+$('load').onclick = load;
+loadCameras().then((ok) => { if (ok) load(); });
+</script>
+</html>
