@@ -10,6 +10,10 @@
   /* 높이를 맞추려면 패딩·테두리가 높이 안에 들어와야 한다. */
   *, *::before, *::after { box-sizing: border-box; }
 
+  /* 영상 높이. 영상과 타임라인 사이 구분선을 세로로 끌면 이 값이 바뀌고,
+     영상 폭이 여기서 16:9로 따라온다(.stages의 width calc). */
+  html { --stage-h: 58vh; }
+
   /* 모바일 우선. 넓어지면 가로로 편다. */
   body {
     margin: 0;
@@ -61,14 +65,25 @@
   .vid { grid-area: vid; min-width: 0; }
   .meta { grid-area: meta; }
 
+  /* 좁은 화면은 세로로 쌓여 '사이드바'가 없으므로 토글을 숨긴다(PC에서만 보임). */
+  .sidebar-toggle { display: none; }
+
   @media (min-width: 64rem) {
     .app {
-      flex: 1;                       /* 상단 바 아래 남은 높이를 전부 차지하고 */
-      align-content: center;         /* 그 안에서 세로 가운데 */
+      flex: 1;                       /* 상단 바 아래 남은 높이를 전부 차지하되 */
+      align-content: start;          /* 콘텐츠는 타이틀 바로 아래에 붙인다 */
       grid-template-columns: minmax(0, 1fr) 21rem;
       grid-template-areas: "vid ctl" "vid meta";
       align-items: start;
     }
+    /* 사이드바 접기: 영상 열이 전체 폭을 쓴다. 토글 버튼도 이때만 보인다. */
+    .sidebar-toggle { display: inline-flex; }
+    .app[data-sidebar="off"] {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "vid";
+    }
+    .app[data-sidebar="off"] .ctl,
+    .app[data-sidebar="off"] .meta { display: none; }
   }
 
   /* 라벨 높이가 서로 달라도 바닥선이 맞도록 그리드로 세우고 align-items: end. */
@@ -138,14 +153,17 @@
   /* 날짜 입력의 브라우저 기본 장식이 높이를 밀어올리지 못하게 한다. */
   .controls .input[type="date"] { appearance: none; -webkit-appearance: none; }
 
-  /* PC에서 영상이 뷰포트를 다 먹으면 타임라인이 화면 밖으로 밀린다.
-     높이를 묶고, 그만큼 폭을 줄인다. */
+  /* 드래그한 높이(--stage-h)만큼 영역을 확보하고, 그 안에 영상을 최대 크기로
+     맞춘다(JS가 --vid-w/h 계산). 폭에 갇혀 못 커지면 위아래 여백이 생기고
+     가운데 정렬된다(특히 멀티뷰). 여백은 페이지 배경. */
   .stages {
     position: relative;   /* 2분할 복귀 버튼의 기준 */
-    display: grid;
+    display: flex;
+    justify-content: center;
+    align-items: center;
     gap: var(--space-8);
-    margin-inline: auto;
-    width: min(100%, calc(58vh * 16 / 9));
+    width: 100%;
+    height: var(--stage-h);
   }
 
   /* 더블클릭은 언제나 "한 단계 크게"다. 되돌리는 건 이 버튼이 맡는다. */
@@ -160,33 +178,25 @@
   }
   .stages[data-focus] .stagebtn { display: inline-flex; }
   .stages:fullscreen .stagebtn { display: none; }
-  /* 멀티뷰: 두 대를 나란히. 나란히 서면 전체 높이는 화면 하나분이므로
-     높이 상한(58vh)은 그대로 두고 폭만 두 배까지 허용한다.
-     실제로는 왼쪽 열 폭(100%)이 먼저 걸려서, 화면은 열을 꽉 채운다. */
-  .stages[data-multi="1"] {
-    grid-template-columns: 1fr 1fr;
-    width: min(100%, calc(2 * 58vh * 16 / 9));
-  }
+  /* 멀티뷰: 두 대를 flex로 나란히. 각 영상 크기는 JS가 열 폭의 절반 기준으로 계산. */
 
   .stage {
     position: relative;
+    flex: 0 0 auto;
+    width: var(--vid-w, 100%);
+    height: var(--vid-h, auto);
+    aspect-ratio: 16 / 9;   /* --vid-h 미설정 시 폴백(초기 1프레임) */
     background: var(--bg-deep);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     overflow: hidden;
-    aspect-ratio: 16 / 9;   /* 2560×1440 */
     display: grid;
     place-items: center;
   }
   .stage-slave { display: none; }
   .stages[data-multi="1"] .stage-slave { display: grid; }
 
-  /* 집중 모드: 더블클릭한 쪽만 남기고 열 전체를 준다. 소리도 그쪽으로 간다.
-     (data-multi 규칙보다 뒤에 와야 이긴다) */
-  .stages[data-focus] {
-    grid-template-columns: 1fr;
-    width: min(100%, calc(58vh * 16 / 9));
-  }
+  /* 집중 모드: 더블클릭한 쪽만 남긴다. 크기는 JS가 열 전체 기준(N=1)으로 계산. */
   .stages[data-focus="master"] .stage-slave { display: none; }
   .stages[data-focus="slave"] .stage:not(.stage-slave) { display: none; }
 
@@ -199,6 +209,29 @@
     padding: 0;
   }
   .stages:fullscreen .stage { border: none; border-radius: 0; }
+
+  /* 영상과 타임라인 사이. 세로로 끌어 영상 높이를 조절한다.
+     넓은 화면 전용 — 폰은 폭(100%)이 먼저 걸려 높이를 키워도 보이지 않는다. */
+  .vsplit { display: none; }
+  @media (min-width: 64rem) {
+    .vsplit {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 1rem;
+      margin-top: var(--space-4);
+      cursor: ns-resize;
+      touch-action: none;       /* 끌 때 페이지가 스크롤되면 안 된다 */
+    }
+    .vsplit::before {
+      content: "";
+      width: 3rem;
+      height: 4px;
+      border-radius: var(--radius-pill);
+      background: var(--border-strong);
+    }
+    .vsplit:hover::before { background: var(--accent); }
+  }
 
   /* 비어 있으면 빈 알약이 뜬다. */
   #slavestatus:empty, #drift:empty, #lanelabel:empty, #gaps:empty { display: none; }
@@ -217,6 +250,11 @@
   }
 
   video { width: 100%; height: 100%; display: block; background: #000; }
+  /* 방향키 ±5초 때문에 영상에 포커스를 주므로, 포커스 테두리는 끈다. */
+  video:focus { outline: none; }
+  /* 확대 변형은 이 래퍼에 건다. <video>에 직접 걸면 Chrome이 일시정지 상태에서
+     프레임을 검게 떨구는 버그가 있다(모바일 재생 중엔 안 보임). */
+  .zoomwrap { width: 100%; height: 100%; }
   /* 슬레이브는 조작 대상이 아니다. 마스터에 종속된 화면일 뿐. */
   .stage-slave video { pointer-events: none; }
 
@@ -240,6 +278,9 @@
        처음부터 이 영역의 스크롤을 포기한다. */
     touch-action: none;
   }
+  /* 확대 중엔 네이티브 컨트롤바가 없으니 영역을 꽉 채우고, 끌어 이동을 손짓으로 알린다. */
+  .holdzone[data-zoom="1"] { inset: 0; cursor: grab; }
+  .holdzone[data-zoom="1"]:active { cursor: grabbing; }
 
   .holdhint {
     position: absolute;
@@ -260,6 +301,68 @@
   }
   .holdhint[data-on="1"] { display: flex; }
 
+  /* 재생/일시정지 시 가운데에 잠깐 떴다 사라지는 아이콘. 확대(zoomwrap)와 무관하게
+     일정한 크기·위치로 보이도록 스테이지에 얹는다. 애니메이션은 JS(animate)가 준다. */
+  .playpulse {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 4.5rem; height: 4.5rem;
+    display: flex; align-items: center; justify-content: center; gap: 0.4rem;
+    border-radius: 50%;
+    /* 테마와 무관하게 어두운 원 + 흰 아이콘으로 항상 잘 보이게. */
+    background: rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+    opacity: 0;
+    z-index: var(--z-base);
+  }
+  /* 단색 도형. 글리프(▶/⏸)는 폰트마다 중심이 어긋나 좌하단으로 치우친다. */
+  .playpulse[data-icon="play"]::before {
+    content: "";
+    width: 0; height: 0;
+    border-style: solid;
+    border-width: 0.85rem 0 0.85rem 1.35rem;   /* 오른쪽을 가리키는 삼각형 */
+    border-color: transparent transparent transparent #fff;
+    margin-left: 0.3rem;                        /* 삼각형 광학 중심 보정 */
+  }
+  .playpulse[data-icon="pause"]::before,
+  .playpulse[data-icon="pause"]::after {
+    content: "";
+    width: 0.4rem; height: 1.6rem;
+    background: #fff;
+    border-radius: 2px;
+  }
+
+  /* -5초 / +5초 표시. 확대와 무관하게 스테이지에 얹고 좌/우에 둔다. */
+  .seekpulse {
+    position: absolute; top: 50%;
+    transform: translateY(-50%);
+    width: 5.5rem; height: 5.5rem;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0.2rem;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    pointer-events: none;
+    opacity: 0;
+    z-index: var(--z-base);
+  }
+  .seekpulse-l { left: 10%; }
+  .seekpulse-r { right: 10%; }
+  .seekpulse span { font-family: var(--font-mono); font-size: var(--fs-caption); }
+  /* 세모 둘을 살짝 겹친 되감기/빨리감기 아이콘. */
+  .seektri { display: flex; align-items: center; }
+  .seektri::before, .seektri::after { content: ""; width: 0; height: 0; border-style: solid; }
+  .seektri::after { margin-left: -0.3rem; }
+  .seekpulse-l .seektri::before, .seekpulse-l .seektri::after {
+    border-width: 0.55rem 0.85rem 0.55rem 0;              /* ◀ 왼쪽 */
+    border-color: transparent #fff transparent transparent;
+  }
+  .seekpulse-r .seektri::before, .seekpulse-r .seektri::after {
+    border-width: 0.55rem 0 0.55rem 0.85rem;              /* ▶ 오른쪽 */
+    border-color: transparent transparent transparent #fff;
+  }
+
   .statusbar {
     display: flex;
     flex-wrap: wrap;
@@ -269,7 +372,28 @@
   }
 
   /* ── 타임라인 ── */
-  .timeline { margin: var(--space-12) 0; user-select: none; -webkit-user-select: none; }
+  .timeline { position: relative; margin: var(--space-12) 0; user-select: none; -webkit-user-select: none; }
+
+  /* 스크럽 중 재생 커서 위에 뜨는 시:분:초 말풍선. 트랙은 overflow:hidden이라
+     트랙 밖(위)에 두려면 타임라인 기준으로 띄운다. */
+  .tl-bubble {
+    position: absolute;
+    top: 0;
+    transform: translate(-50%, calc(-100% - var(--space-4)));
+    padding: var(--space-2) var(--space-8);
+    border-radius: var(--radius-sm);
+    background: var(--overlay-strong);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 3;                 /* 커서(2)보다 위 */
+    display: none;
+  }
+  .tl-bubble[data-on="1"] { display: block; }
 
   .tl-track {
     position: relative;
@@ -281,6 +405,8 @@
     cursor: crosshair;
     touch-action: none;           /* 핀치·드래그를 우리가 처리한다 */
   }
+  /* 포커스 테두리는 두지 않는다(클릭·탭으로 들어와 방향키 ±5초). */
+  .tl-track:focus { outline: none; }
   /* 카메라마다 공백이 다르다. 한 줄로 합치면 "cam2만 놓친 구간"이
      "둘 다 없는 구간"으로 읽힌다. 트랙 높이는 그대로 두고 레인만 나눈다. */
   .tl-rec  { position: absolute; background: var(--tint-ok); }
@@ -377,6 +503,7 @@
 <header class="topbar">
   <h1>CCTV 아카이브</h1>
   <span class="now" id="nowlabel"></span>
+  <button id="sidebtn" class="btn btn-ghost btn-sm sidebar-toggle" type="button" aria-pressed="false" title="사이드바 접기">⇥</button>
   <button id="theme" class="btn btn-ghost btn-sm" type="button">테마</button>
   <!-- GET이 아니라 POST다. 링크 프리페치나 이미지 태그로 남을 로그아웃시킬 수 없다. -->
   <form method="post" action="/logout" style="margin:0">
@@ -422,24 +549,31 @@
 <section class="vid">
 <div class="stages" id="stages" data-multi="0">
   <div class="stage">
-    <video id="v" controls playsinline preload="metadata"></video>
+    <div class="zoomwrap"><video id="v" controls playsinline preload="metadata"></video></div>
     <span class="camtag" id="camtag1"></span>
     <div id="holdzone" class="holdzone"></div>
     <div id="holdhint" class="holdhint" data-on="0" aria-hidden="true">▶▶ <span id="holdhintrate">4x</span></div>
+    <div id="playpulse" class="playpulse" aria-hidden="true"></div>
+    <div id="seekback" class="seekpulse seekpulse-l" aria-hidden="true"><div class="seektri"></div><span>5초</span></div>
+    <div id="seekfwd" class="seekpulse seekpulse-r" aria-hidden="true"><div class="seektri"></div><span>5초</span></div>
   </div>
   <!-- 슬레이브. 소리 없음, 조작 없음. 마스터의 벽시각을 따라간다. -->
   <div class="stage stage-slave">
-    <video id="v2" playsinline preload="metadata" muted></video>
+    <div class="zoomwrap"><video id="v2" playsinline preload="metadata" muted></video></div>
     <span class="camtag" id="camtag2"></span>
   </div>
   <button id="unfocus" class="btn btn-ghost btn-sm stagebtn" type="button">⊞ 2분할</button>
 </div>
 
+<!-- 영상과 타임라인 사이. 세로로 끌어 영상 높이를 조절한다. -->
+<div id="vsplit" class="vsplit" role="separator" aria-orientation="horizontal" aria-label="영상 높이 조절"></div>
+
 <div class="timeline">
-  <div class="tl-track" id="tltrack" data-multi="0">
+  <div class="tl-track" id="tltrack" data-multi="0" tabindex="0" aria-label="타임라인 (방향키로 ±5초)">
     <div class="tl-lanesplit"></div>
     <div class="tl-head" id="tlhead" style="left:-10px"></div>
   </div>
+  <div class="tl-bubble" id="tlbubble" data-on="0"></div>
   <div class="tl-ruler" id="tlruler"></div>
   <div class="tl-zooms" id="tlzooms" role="group" aria-label="타임라인 확대">
     <button class="btn btn-ghost" type="button" data-span="3600">1시간</button>
@@ -673,7 +807,8 @@ function syncSlave() {
 // 그래서 꾹누르기 레이어를 **보이는 무대로 옮긴다** — 그러지 않으면 집중한 화면 위에서
 // 탭도 배속도 먹지 않는다.
 let focused = null;   // null | 'master' | 'slave'
-const stageOf = (which) => (which === 'slave' ? $('v2') : $('v')).parentElement;
+// closest('.stage') — 영상이 .zoomwrap으로 감싸여 있어 parentElement는 스테이지가 아니다.
+const stageOf = (which) => (which === 'slave' ? $('v2') : $('v')).closest('.stage');
 
 function setFocus(which) {
   focused = multi ? which : null;
@@ -687,6 +822,11 @@ function setFocus(which) {
   const stage = stageOf(focused ?? 'master');
   stage.appendChild($('holdzone'));
   stage.appendChild($('holdhint'));
+  stage.appendChild($('playpulse'));
+  stage.appendChild($('seekback'));
+  stage.appendChild($('seekfwd'));
+  resetZoom();          // 무대가 바뀌면 확대는 1x로
+  layoutStages();       // 집중/2분할 전환에 맞춰 영상 크기 재계산
   updateCamTags();
 }
 
@@ -705,11 +845,12 @@ function toggleFullscreen() {
 // 더블클릭은 언제나 한 단계 크게 간다: 2분할 → 집중 → 전체화면.
 // 전체화면에서의 더블클릭이 전체화면을 푸는 것은 모든 플레이어의 관례라 따르되,
 // 2분할이 아니라 **집중 상태로** 돌아온다. 한 번에 한 단계씩만 움직인다.
+// 활성(홀드존이 얹힌) 무대의 더블탭은 홀드존이 처리한다(좌/우 끝 ±5초, 가운데 전체화면).
+// 여기서는 2분할에서 '비활성' 무대를 더블탭해 그쪽으로 집중을 옮기는 것만 맡는다.
 for (const which of ['master', 'slave']) {
   stageOf(which).addEventListener('dblclick', () => {
-    if (document.fullscreenElement) { document.exitFullscreen(); return; }
-    if (!multi || focused === which) { toggleFullscreen(); return; }
-    setFocus(which);
+    if (stageOf(which).contains($('holdzone'))) return;   // 활성 무대는 홀드존이 담당
+    if (multi) setFocus(which);
   });
 }
 
@@ -723,6 +864,29 @@ video.addEventListener('seeked', syncSlave);
 video.addEventListener('play', syncSlave);
 video.addEventListener('pause', syncSlave);
 video.addEventListener('ratechange', syncSlave);
+
+// ── 재생/일시정지 아이콘 펄스 ──
+// 스테이지에 얹혀 있어(래퍼 밖) 확대해도 아이콘은 일관된 크기로 가운데에 뜬다.
+let pulseAnim = null;
+function pulse(kind) {          // 'play' | 'pause'
+  const el = $('playpulse');
+  el.dataset.icon = kind;
+  pulseAnim?.cancel();
+  pulseAnim = el.animate(
+    [{ opacity: 0.9, transform: 'translate(-50%,-50%) scale(0.7)' },
+     { opacity: 0,   transform: 'translate(-50%,-50%) scale(1.2)' }],
+    { duration: 500, easing: 'ease-out' });
+}
+video.addEventListener('play', () => pulse('play'));
+video.addEventListener('pause', () => pulse('pause'));
+
+// 방향키 ±5초 시 좌/우에 되감기·빨리감기 표시.
+function seekPulse(dir) {       // 'back' | 'fwd'
+  const el = dir === 'back' ? $('seekback') : $('seekfwd');
+  el._anim?.cancel();
+  el._anim = el.animate([{ opacity: 0.9 }, { opacity: 0 }],
+    { duration: 500, easing: 'ease-out' });
+}
 
 const fmt = new Intl.DateTimeFormat('ko-KR', {
   hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -751,19 +915,29 @@ document.querySelectorAll('.rates .btn').forEach((b) => {
   b.onclick = () => setBaseRate(Number(b.dataset.rate));
 });
 
-// ── 꾹 누르면 배속 ──
-// 짧게 누르면 재생/일시정지, HOLD_MS 넘게 누르고 있으면 임시 배속.
-// 배속 중에는 손가락이 어디로 움직이든 상관없다 — 떼야 풀린다.
-// 크게 움직인 채 떼면 탭으로 치지 않는다(스와이프를 재생/정지로 오해하면 안 된다).
-const HOLD_MS = 300;
+// ── 확대/이동 + 꾹 눌러 배속 ──
+// 한 손가락: 짧게=재생/정지, 길게(HOLD_MS)=임시 배속, 확대상태에서 끌기=시야 이동.
+// 두 손가락(모바일)·마우스 휠: 확대/축소. 커서(핀치 중심)를 고정점으로.
+// 배속과 이동이 겹치지 않도록 배속은 HOLD_MS(0.5초) 눌러야 발동하고,
+// 확대상태에서 움직이기 시작하면 배속 타이머를 취소하고 이동으로 넘긴다.
+const HOLD_MS = 500;      // 꾹 누름 → 임시 배속 발동까지 0.5초
 const TAP_MAX_PX = 10;
+const ZOOM_MAX = 4;
 
 const holdzone = $('holdzone');
 const holdhint = $('holdhint');
 const holdrate = $('holdrate');
 let timer = null;
-let origin = null;
+let origin = null;         // 최초 접점 (탭/이동 판정)
 let moved = false;
+let panStart = null;       // {x, y, panX, panY}
+let lastTapAt = 0, singleTapTimer = null;   // 싱글/더블탭 판별
+
+// 확대 상태. 무대(포커스)나 날짜가 바뀌면 초기화한다.
+// (변수명은 vzoom — 타임라인의 zoom() 함수와 충돌 방지)
+let vzoom = 1, panX = 0, panY = 0;
+const hpointers = new Map();   // 홀드존 포인터들(핀치용). 타임라인 것과 별개.
+let pinchBase = null;
 
 holdrate.value = localStorage.getItem('holdRate') || '4';
 holdrate.onchange = () => {
@@ -790,30 +964,151 @@ function release() {
   return true;
 }
 
+// 확대 대상은 홀드존이 얹힌 무대의 래퍼(<video>가 아니라 감싸는 div).
+function zoomTarget() { return holdzone.parentElement.querySelector('.zoomwrap'); }
+
+function applyZoom() {
+  const w = zoomTarget();
+  if (vzoom <= 1) { vzoom = 1; panX = 0; panY = 0; }
+  const maxX = (vzoom - 1) * w.clientWidth / 2;
+  const maxY = (vzoom - 1) * w.clientHeight / 2;
+  panX = clamp(panX, -maxX, maxX);
+  panY = clamp(panY, -maxY, maxY);
+  w.style.transform = vzoom > 1 ? `translate(${panX}px, ${panY}px) scale(${vzoom})` : '';
+  // 확대 중엔 네이티브 컨트롤을 숨긴다(스케일되면 깨지고 이동을 가린다).
+  const vid = w.querySelector('video');
+  if (vid) vid.controls = (vid === video) && vzoom <= 1;
+  holdzone.dataset.zoom = vzoom > 1 ? '1' : '0';
+}
+
+function resetZoom() {
+  vzoom = 1; panX = 0; panY = 0; pinchBase = null;
+  document.querySelectorAll('.zoomwrap').forEach((w) => { w.style.transform = ''; });
+  video.controls = true;
+  holdzone.dataset.zoom = '0';
+}
+
+/// 화면좌표 (cx,cy) 아래의 영상 지점을 고정한 채 배율을 factor배.
+/// 유도: 변형 후 사각형 중심 m, 배율비 f일 때 pan += (커서−m)(1−f).
+function zoomAt(factor, cx, cy) {
+  const prev = vzoom;
+  vzoom = clamp(vzoom * factor, 1, ZOOM_MAX);
+  const f = vzoom / prev;
+  if (f === 1) return;
+  const r = zoomTarget().getBoundingClientRect();   // 변형 후(팬 포함) 사각형
+  const mx = r.left + r.width / 2, my = r.top + r.height / 2;
+  panX += (cx - mx) * (1 - f);
+  panY += (cy - my) * (1 - f);
+  applyZoom();
+}
+
+holdzone.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX, e.clientY);
+}, { passive: false });
+
 holdzone.addEventListener('pointerdown', (e) => {
-  if (e.button !== undefined && e.button !== 0) return; // 마우스 우클릭 등은 무시
+  if (e.pointerType === 'mouse' && e.button !== 0) return; // 우클릭 등 무시
+  holdzone.setPointerCapture(e.pointerId);
+  hpointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  clearTimeout(singleTapTimer); singleTapTimer = null;   // 새 누름이 오면 대기 중 싱글탭 취소
+
+  if (hpointers.size === 2) {                 // 핀치 시작 — 배속/탭 취소
+    release();
+    const [a, b] = [...hpointers.values()];
+    pinchBase = { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), base: vzoom };
+    origin = null; panStart = null; moved = true;
+    return;
+  }
+
   origin = { x: e.clientX, y: e.clientY };
   moved = false;
-  holdzone.setPointerCapture(e.pointerId);
+  panStart = vzoom > 1 ? { x: e.clientX, y: e.clientY, panX, panY } : null;
   timer = setTimeout(engage, HOLD_MS);
 });
 
 holdzone.addEventListener('pointermove', (e) => {
-  if (!origin || moved) return;
-  if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > TAP_MAX_PX) moved = true;
+  if (!hpointers.has(e.pointerId)) return;
+  hpointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (hpointers.size === 2 && pinchBase) {     // 핀치 확대/축소
+    const [a, b] = [...hpointers.values()];
+    const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    const target = clamp(pinchBase.base * dist / pinchBase.dist, 1, ZOOM_MAX);
+    zoomAt(target / vzoom, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    return;
+  }
+  if (hpointers.size !== 1) return;
+
+  if (!moved && origin &&
+      Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > TAP_MAX_PX) {
+    moved = true;
+    if (vzoom > 1) { clearTimeout(timer); timer = null; }   // 이동이면 배속 아님
+  }
+  // 확대상태 + 배속 아님 → 시야 이동
+  if (panStart && vzoom > 1 && !holding) {
+    panX = panStart.panX + (e.clientX - panStart.x);
+    panY = panStart.panY + (e.clientY - panStart.y);
+    applyZoom();
+  }
 });
 
-holdzone.addEventListener('pointerup', () => {
+// 탭: 싱글=재생/정지, 더블=구역별(좌/우 끝 20% ±5초, 가운데 전체화면/집중).
+// 싱글탭은 더블탭이 아님을 확인하려 DOUBLE_MS만큼 늦춘다.
+const DOUBLE_MS = 280;
+const EDGE_FRAC = 0.2;
+
+function centerDblAction() {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  const which = focused || 'master';
+  if (!multi || focused === which) { toggleFullscreen(); return; }
+  setFocus(which);
+}
+
+function onTap(clientX) {
+  video.focus({ preventScroll: true });        // 탭하면 플레이어 포커스 → 방향키 ±5초
+  const now = performance.now();
+  if (now - lastTapAt < DOUBLE_MS) {           // ── 더블탭 ──
+    clearTimeout(singleTapTimer); singleTapTimer = null;
+    lastTapAt = 0;
+    const r = holdzone.getBoundingClientRect();
+    const frac = (clientX - r.left) / r.width;
+    if (frac < EDGE_FRAC) nudge(-NUDGE_SEC);
+    else if (frac > 1 - EDGE_FRAC) nudge(NUDGE_SEC);
+    else centerDblAction();
+  } else {                                     // ── 싱글탭 후보 ──
+    lastTapAt = now;
+    singleTapTimer = setTimeout(() => {
+      singleTapTimer = null;
+      if (video.paused) video.play().catch(() => {}); else video.pause();
+    }, DOUBLE_MS);
+  }
+}
+
+function endHold(e) {
   const wasHolding = release();
-  if (wasHolding || moved) return;
-  // 짧은 탭 = 재생/일시정지
-  if (video.paused) video.play().catch(() => {}); else video.pause();
-});
+  hpointers.delete(e.pointerId);
+  if (hpointers.size < 2) pinchBase = null;
+  if (hpointers.size > 0) { origin = null; panStart = null; return; }
+  panStart = null;
+  if (wasHolding || moved) return;            // 배속이거나 이동이면 탭 아님
+  onTap(e.clientX);
+}
+holdzone.addEventListener('pointerup', endHold);
 
 // 손가락이 화면 밖으로 나가거나 전화가 오면 배속이 박힌 채로 남으면 안 된다.
-holdzone.addEventListener('pointercancel', release);
-holdzone.addEventListener('lostpointercapture', release);
-window.addEventListener('blur', release);
+// 취소는 탭이 아니므로 endHold(onTap 호출) 대신 정리만 한다 — 헛 재생/정지 방지.
+function cancelHold(e) {
+  release();
+  hpointers.delete(e.pointerId);
+  if (hpointers.size < 2) pinchBase = null;
+  if (hpointers.size === 0) { origin = null; panStart = null; }
+}
+holdzone.addEventListener('pointercancel', cancelHold);
+holdzone.addEventListener('lostpointercapture', cancelHold);
+window.addEventListener('blur', () => {
+  release(); hpointers.clear(); pinchBase = null; origin = null; panStart = null;
+});
 // iOS의 영상 저장 팝업 / 데스크톱 우클릭 메뉴 차단
 holdzone.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -837,6 +1132,7 @@ const MIN_GAP_PX = 3;       // 24시간을 360px에 펴면 1px = 240초. 21.7초
 const track = $('tltrack');
 const ruler = $('tlruler');
 const head = $('tlhead');
+const bubble = $('tlbubble');
 const zoomButtons = [...$('tlzooms').querySelectorAll('.btn')];
 let timeline = null;        // {cam, first, last, gaps:[{from,to,kind}]}
 let timeline2 = null;       // 멀티뷰 상대. null이면 레인 하나.
@@ -860,6 +1156,13 @@ function hhmm(sec) {
   const p = (n) => String(n).padStart(2, '0');
   return `${p(Math.floor(s / 3600) % 24)}:${p(Math.floor(s / 60) % 60)}` +
          (spanSec < 1800 ? `:${p(((s % 60) + 60) % 60)}` : '');
+}
+
+/// 말풍선용 — 확대 정도와 무관하게 항상 시:분:초.
+function hms(sec) {
+  const s = Math.round(((sec % DAY) + DAY) % DAY);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
 }
 
 /// 확대 상태면 커서를 가운데 고정하고 구간을 커서 기준으로 잡는다.
@@ -918,11 +1221,19 @@ function render() {
   }
 
   const cur = currentSec();
-  if (cur == null) { head.style.display = 'none'; }
+  if (cur == null) { head.style.display = 'none'; bubble.dataset.on = '0'; }
   else {
     const x = xOf(cur, w);
     head.style.display = (x < -1 || x > w + 1) ? 'none' : '';
     head.style.left = x + 'px';
+    // 드래그(스크럽) 중에만 커서 위에 시:분:초를 띄운다.
+    if (scrubSec != null) {
+      bubble.dataset.on = '1';
+      bubble.style.left = clamp(x, 0, w) + 'px';
+      bubble.textContent = hms(cur);
+    } else {
+      bubble.dataset.on = '0';
+    }
   }
   $('tlrange').textContent = `${hhmm(v0)} – ${hhmm(v1)}`;
 
@@ -1016,6 +1327,95 @@ track.addEventListener('wheel', (e) => {
 video.addEventListener('seeked', () => { scrubSec = null; updateView(); });
 
 new ResizeObserver(render).observe(track);
+
+// ── 영상/타임라인 구분선 (세로 드래그로 영상 영역 높이 조절) ──
+// --stage-h = 영역 높이. 그 안에 16:9 영상 N개를 최대 크기로 맞춘다(contain).
+// 폭에 갇혀 못 커지면(특히 멀티뷰) 위아래 여백이 생기고 가운데 정렬된다.
+const STAGE_H_MIN = 25;
+const STAGE_H_MAX = 85;
+const vsplit = $('vsplit');
+let stageH = clamp(Number(localStorage.getItem('stageH')) || 58, STAGE_H_MIN, STAGE_H_MAX);
+
+// 영역(availW × availH) 안에 16:9 영상 N개를 contain으로 맞춘 실제 크기를 잰다.
+// availH는 .stages의 실제 높이(=--stage-h, 전체화면이면 화면 높이)라 두 경우를 함께 처리.
+function layoutStages() {
+  const stages = $('stages');
+  const availW = stages.clientWidth;
+  const availH = stages.clientHeight;
+  if (!availW || !availH) return;
+  const N = (multi && !focused) ? 2 : 1;   // 집중 모드는 한 대만 크게
+  const gap = 8;
+  const perW = (availW - (N - 1) * gap) / N;
+  const vidH = Math.min(availH, perW * 9 / 16);
+  stages.style.setProperty('--vid-h', vidH + 'px');
+  stages.style.setProperty('--vid-w', vidH * 16 / 9 + 'px');
+  render();
+}
+
+function setStageH(vh) {
+  stageH = clamp(vh, STAGE_H_MIN, STAGE_H_MAX);
+  document.documentElement.style.setProperty('--stage-h', stageH + 'vh');
+  localStorage.setItem('stageH', String(Math.round(stageH)));
+  layoutStages();
+}
+setStageH(stageH);   // 저장값 복원 + 초기 크기 계산
+window.addEventListener('resize', layoutStages);
+document.addEventListener('fullscreenchange', layoutStages);
+
+let splitFrom = null;   // {y, vh}
+vsplit.addEventListener('pointerdown', (e) => {
+  splitFrom = { y: e.clientY, vh: stageH };
+  vsplit.setPointerCapture(e.pointerId);
+  e.preventDefault();   // 드래그 중 텍스트 선택 방지
+});
+vsplit.addEventListener('pointermove', (e) => {
+  if (!splitFrom) return;
+  // 아래로 끌면(양수) 영역이 커진다. 영상이 못 커지면 위아래 여백이 는다.
+  setStageH(splitFrom.vh + (e.clientY - splitFrom.y) / window.innerHeight * 100);
+});
+const endSplit = () => { splitFrom = null; };
+vsplit.addEventListener('pointerup', endSplit);
+vsplit.addEventListener('pointercancel', endSplit);
+
+// ── 사이드바 접기/펼치기 (PC 전용) ──
+const sidebtn = $('sidebtn');
+const app = document.querySelector('.app');
+function setSidebar(off) {
+  app.dataset.sidebar = off ? 'off' : 'on';
+  sidebtn.setAttribute('aria-pressed', String(off));
+  sidebtn.textContent = off ? '⇤' : '⇥';
+  sidebtn.title = off ? '사이드바 펼치기' : '사이드바 접기';
+  localStorage.setItem('sidebar', off ? 'off' : 'on');
+  layoutStages();   // 열 폭이 바뀌었으니 영상 크기 재계산
+}
+sidebtn.onclick = () => setSidebar(app.dataset.sidebar !== 'off');
+setSidebar(localStorage.getItem('sidebar') === 'off');
+
+// ── 방향키로 ±5초 (플레이어나 타임라인에 포커스가 있을 때만) ──
+// 영상 currentTime을 직접 민다. 'seeked'가 커서·멀티뷰 동기화를 이어받는다.
+const NUDGE_SEC = 5;
+
+function nudge(delta) {
+  const d = video.duration;
+  if (!d || isNaN(d)) return;
+  scrubSec = null;                       // 드래그 목표가 남아 있으면 지운다
+  video.currentTime = clamp(video.currentTime + delta, 0, d);
+  seekPulse(delta < 0 ? 'back' : 'fwd');
+}
+
+// capture 단계로 잡는다. 영상이 포커스되면 네이티브 컨트롤(shadow DOM)이
+// 방향키를 먼저 가로채 재생시간에 비례한 큰 폭으로 seek하고 이벤트를 삼켜,
+// bubble 단계 핸들러는 아예 불리지 않는다. capture면 우리 것이 먼저 돈다.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const a = document.activeElement;
+  // 플레이어(영상·무대) 또는 타임라인 트랙에 포커스가 있을 때만.
+  // 배속·확대 버튼 등에서는 방향키가 평소대로 동작한다.
+  if (a !== video && a !== track && !$('stages').contains(a)) return;
+  e.preventDefault();
+  e.stopPropagation();                   // 네이티브 컨트롤의 큰 폭 seek 차단
+  nudge(e.key === 'ArrowLeft' ? -NUDGE_SEC : NUDGE_SEC);
+}, true);
 
 async function fetchTimeline(cam, date) {
   try {
