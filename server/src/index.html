@@ -462,6 +462,13 @@
   @media (min-width: 45rem) {
     .tl-zooms .btn { flex: 0 0 auto; padding-inline: var(--space-16); }
   }
+  /* 프리셋은 왼쪽 그룹이 남는 폭을 차지하고, 재생 버튼은 오른쪽 끝으로 밀린다(2열). */
+  .tl-presets { display: flex; gap: var(--space-4); flex: 1; min-width: 0; }
+  .tl-zooms .tl-play {
+    flex: 0 0 auto;                    /* 프리셋의 flex:1을 눌러 폭 고정·우측 정렬 */
+    padding-inline: var(--space-12);
+    font-weight: var(--fw-bold);
+  }
 
   .tl-meta {
     display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8);
@@ -575,12 +582,16 @@
   </div>
   <div class="tl-bubble" id="tlbubble" data-on="0"></div>
   <div class="tl-ruler" id="tlruler"></div>
-  <div class="tl-zooms" id="tlzooms" role="group" aria-label="타임라인 확대">
-    <button class="btn btn-ghost" type="button" data-span="3600">1시간</button>
-    <button class="btn btn-ghost" type="button" data-span="10800">3시간</button>
-    <button class="btn btn-ghost" type="button" data-span="21600">6시간</button>
-    <button class="btn btn-ghost" type="button" data-span="43200">12시간</button>
-    <button class="btn btn-ghost" type="button" data-span="86400" aria-pressed="true">24시간</button>
+  <div class="tl-zooms" id="tlzooms">
+    <div class="tl-presets" role="group" aria-label="타임라인 확대">
+      <button class="btn btn-ghost" type="button" data-span="3600">1시간</button>
+      <button class="btn btn-ghost" type="button" data-span="10800">3시간</button>
+      <button class="btn btn-ghost" type="button" data-span="21600">6시간</button>
+      <button class="btn btn-ghost" type="button" data-span="43200">12시간</button>
+      <button class="btn btn-ghost" type="button" data-span="86400" aria-pressed="true">24시간</button>
+    </div>
+    <!-- 리모컨(터치·마우스 없음)에서도 눌러 재생/정지. 포커스 가능한 실제 버튼이라 OK키로 동작. -->
+    <button id="playbtn" class="btn btn-accent tl-play" type="button" aria-label="재생" aria-pressed="false">▶ 재생</button>
   </div>
   <div class="tl-meta">
     <span id="tlrange">00:00 – 24:00</span>
@@ -734,6 +745,7 @@ const slave = createPlayer($('v2'), {
   onError: (m) => { $('slavestatus').textContent = `cam2: ${m}`; },
 });
 let multi = false;
+let loadedCam = null, loadedDate = null;   // 지금 마스터에 올라온 것. 멀티뷰 토글 판별용.
 
 function load() {
   const cam = $('cam').value;
@@ -744,21 +756,39 @@ function load() {
   const cam2 = $('cam2').value;
   multi = Boolean(cam2) && cam2 !== cam;
 
-  // 타임라인 좌표의 원점. 로컬 자정.
-  dayStartMs = new Date(`${date}T00:00:00`).getTime();
+  $('stages').dataset.multi = multi ? '1' : '0';
+  $('nowlabel').textContent = multi ? `${cam} + ${cam2} · ${date}` : `${cam} · ${date}`;
+  $('slavestatus').textContent = '';
+
+  // 마스터(cam·date)가 그대로면 멀티뷰 토글일 뿐이다. 마스터를 다시 로드하지 않으면
+  // 재생 위치도 타임라인 확대도 그대로 넘어간다. 슬레이브만 붙이거나 뗀다.
+  if (cam === loadedCam && date === loadedDate) {
+    if (multi) slave.load(`/${cam2}/${compact}/index.m3u8`);
+    else slave.destroy();
+    swapSlaveTimeline(multi ? cam2 : null, compact);
+    setFocus(null);   // 배치만 2분할 ↔ 단일로. 소리는 마스터.
+    return;
+  }
+
+  // cam 또는 date가 바뀐 진짜 새 로드.
+  loadedCam = cam;
+  loadedDate = date;
+  dayStartMs = new Date(`${date}T00:00:00`).getTime();   // 타임라인 원점. 로컬 자정.
   loadTimeline(cam, compact, multi ? cam2 : null);
 
   $('status').textContent = '불러오는 중';
   $('status').className = 'badge badge-neutral';
   master.load(`/${cam}/${compact}/index.m3u8`);
-
-  $('stages').dataset.multi = multi ? '1' : '0';
-  $('nowlabel').textContent = multi ? `${cam} + ${cam2} · ${date}` : `${cam} · ${date}`;
-  $('slavestatus').textContent = '';
   if (multi) slave.load(`/${cam2}/${compact}/index.m3u8`);
   else slave.destroy();
 
   setFocus(null);   // 소리는 마스터, 배치는 2분할로 되돌린다
+}
+
+// 멀티뷰 토글 시 둘째 레인만 갈아끼운다. span·scrub·재생 위치는 건드리지 않아 그대로 넘어간다.
+async function swapSlaveTimeline(cam2, date) {
+  timeline2 = cam2 ? await fetchTimeline(cam2, date) : null;
+  updateView();
 }
 
 // ── 마스터/슬레이브 동기화 ──
@@ -879,6 +909,21 @@ function pulse(kind) {          // 'play' | 'pause'
 }
 video.addEventListener('play', () => pulse('play'));
 video.addEventListener('pause', () => pulse('pause'));
+
+// 재생/정지 버튼 — 리모컨(터치·마우스 없는 TV)에서 재생을 켤 유일한 포커스 가능 수단.
+const playbtn = $('playbtn');
+function syncPlayBtn() {
+  const paused = video.paused;
+  playbtn.textContent = paused ? '▶ 재생' : '⏸ 일시정지';
+  playbtn.setAttribute('aria-label', paused ? '재생' : '일시정지');
+  playbtn.setAttribute('aria-pressed', String(!paused));
+}
+playbtn.addEventListener('click', () => {
+  if (video.paused) video.play().catch(() => {}); else video.pause();
+});
+video.addEventListener('play', syncPlayBtn);
+video.addEventListener('pause', syncPlayBtn);
+syncPlayBtn();
 
 // 방향키 ±5초 시 좌/우에 되감기·빨리감기 표시.
 function seekPulse(dir) {       // 'back' | 'fwd'
@@ -1133,7 +1178,7 @@ const track = $('tltrack');
 const ruler = $('tlruler');
 const head = $('tlhead');
 const bubble = $('tlbubble');
-const zoomButtons = [...$('tlzooms').querySelectorAll('.btn')];
+const zoomButtons = [...$('tlzooms').querySelectorAll('[data-span]')];
 let timeline = null;        // {cam, first, last, gaps:[{from,to,kind}]}
 let timeline2 = null;       // 멀티뷰 상대. null이면 레인 하나.
 let dayStartMs = 0;         // 선택한 날짜의 자정 (로컬)
