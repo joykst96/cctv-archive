@@ -132,6 +132,13 @@ cargo build --release --manifest-path server/Cargo.toml
 CCTV_BIND=0.0.0.0:8082 ./server/target/release/archive-server
 
 cargo test --manifest-path server/Cargo.toml     # 실제 조각에서 뜯은 픽스처로 검증
+cargo test --manifest-path server/Cargo.toml -- --ignored   # 아직 안 고친 결함들. 지금은 실패하는 게 맞다
+
+# 재생목록 출력을 의도해서 바꿨을 때만. 다시 쓴 뒤 git diff로 확인한다
+UPDATE_GOLDEN=1 cargo test --manifest-path server/Cargo.toml --test playback
+
+# 로그인 없이 닿는 경로가 없는지 실제 Caddy로 확인
+docker build -f server/Dockerfile -t cctv-archive-server:test . && scripts/test-gateway.sh cctv-archive-server:test
 ```
 
 Dockerfile은 의존성 캐시 층에서 더미 `fn main(){}` 을 만듭니다. `COPY` 가 mtime을 보존하는 탓에

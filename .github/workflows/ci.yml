@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 코드가 그대로여도 취약점은 새로 공개된다. 매주 월요일 09:00 KST.
+    - cron: "0 0 * * 1"
+
+# 이 워크플로는 읽기만 한다. 외부 액션은 checkout 하나뿐이고 커밋 해시로 고정한다.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.97" # server/Dockerfile의 rust 이미지와 맞춘다
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - name: 테스트
+        working-directory: server
+        run: cargo test --locked
+      - name: 박아 넣는 hls.js가 기록한 것과 같은지
+        working-directory: server
+        run: sha256sum -c assets/hls.min.js.sha256
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --locked --version "0.23.0"
+      - name: 알려진 취약점
+        run: cargo audit --file server/Cargo.lock
+
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f server/Dockerfile -t cctv-archive-server:test .
+      - name: 로그인 없이 닿는 경로가 없는지
+        run: scripts/test-gateway.sh cctv-archive-server:test

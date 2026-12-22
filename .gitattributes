@@ -1,0 +1,6 @@
+# Windows에서 받아도 줄바꿈을 바꾸지 않는다. 바꾸면 셸 스크립트가 컨테이너에서 깨지고,
+# 바이너리에 박는 자산과 기준 출력의 바이트가 달라진다.
+* text=auto eol=lf
+*.bin binary
+server/assets/** -text
+server/tests/golden/** -text

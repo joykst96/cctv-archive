@@ -8,3 +8,6 @@ argon2 = "0.5.3"
 axum = "0.8.9"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "net", "fs", "io-util"] }
 tokio-util = { version = "0.7.18", features = ["io"] }
+
+[dev-dependencies]
+tempfile = "3"
