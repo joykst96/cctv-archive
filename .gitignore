@@ -15,6 +15,7 @@
 # 대용량 / 생성물 / 데이터
 /record/
 /archive/
+/state/
 /server/target/
 .flush-status.json
 

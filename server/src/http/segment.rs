@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use tokio_util::io::ReaderStream;
 
 use super::range::{parse_range, RangeRequest};
-use super::AppState;
-use crate::library::{CamId, SegmentName};
+use super::{blocking, AppState};
+use crate::library::{CamId, Day, SegmentName};
 
 const TS_MIME: &str = "video/mp2t";
 
@@ -22,11 +22,19 @@ pub async fn segment(
     AxPath((cam, day, name)): AxPath<(String, String, String)>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    // 이름이 `seg_YYYYMMDD_HHMMSS.ts` 문법을 만족하지 않으면 여기서 끝난다.
-    let (Some(cam), Some(name)) = (CamId::parse(&cam), SegmentName::parse(&name)) else {
+    // 세 칸이 모두 문법에 맞아야 한다. 하나라도 빠뜨리면 녹화 폴더 밖을 가리킬 수 있다.
+    let (Some(cam), Some(day), Some(name)) =
+        (CamId::parse(&cam), Day::parse(&day), SegmentName::parse(&name))
+    else {
         return (StatusCode::BAD_REQUEST, "잘못된 조각 이름").into_response();
     };
-    let Some(path) = state.config.library.segment_path(&cam, &day, &name) else {
+    // 파일을 찾는 것도 전용 스레드에서. NAS가 응답하지 않으면 여기서 멈추는데,
+    // 요청 처리 스레드를 붙잡으면 로그인과 오늘 재생까지 멈춘다.
+    let found = match blocking(&state, move |cfg| Ok(cfg.library.segment_path(&cam, &day, &name))).await {
+        Ok(found) => found.ok().flatten(),
+        Err(response) => return response,
+    };
+    let Some(path) = found else {
         return (StatusCode::NOT_FOUND, "조각 없음").into_response();
     };
 

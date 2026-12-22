@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 BIN=./server/target/release/archive-server
-IMAGE=cctv-archive-server:0.1.0 # docker-compose.yml 과 같은 이름
+IMAGE=cctv-archive-server:0.2.0 # docker-compose.yml 과 같은 이름
 if [ -x "$BIN" ]; then
   hash_password() { "$BIN" hash-password; }
 elif docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -44,4 +44,4 @@ printf '%s\n' "$HASH" > secrets/auth_hash
 chmod 600 secrets/auth_hash
 
 echo "secrets/auth_hash 에 넣었다. 적용:"
-echo "  docker compose restart auth      # 기존 세션은 전부 끊긴다"
+echo "  docker compose restart archive-server   # 로그인해 있던 기기는 전부 끊긴다"

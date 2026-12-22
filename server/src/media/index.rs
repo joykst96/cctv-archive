@@ -6,8 +6,9 @@
 //! 조각은 append만 된다. 그래서 인덱스도 append만 되고, 녹화 중인 조각은
 //! 지난번 멈춘 곳부터 이어 훑는다.
 
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use crate::files::write_atomic;
 
 use super::ts::{scan_keyframes_from, Keyframe, SegmentError};
 
@@ -49,27 +50,20 @@ fn serialize(index: &Index) -> String {
     s
 }
 
-/// 원자적으로 쓴다. 반쯤 쓰인 인덱스를 다른 요청이 읽으면 안 된다.
-fn write_atomic(path: &Path, body: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("idx.tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(body.as_bytes())?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path)
-}
-
 /// 인덱스를 최신 상태로 만든다. 없으면 처음부터, 있으면 이어서 훑는다.
 ///
 /// 조각이 줄어들었으면(있을 수 없지만) 인덱스를 버리고 처음부터 다시 만든다 —
 /// 조용히 어긋난 인덱스로 엉뚱한 바이트 구간을 내주는 것보다 낫다.
+///
+/// 저장하지 못해도 결과는 돌려준다. 사이드카는 다시 만들 수 있는 사본일 뿐이고,
+/// 그것 때문에 멀쩡한 조각이 재생목록에서 빠지면 안 된다.
 pub fn update(segment: &Path) -> Result<Index, SegmentError> {
-    let size = std::fs::metadata(segment)?.len();
     let idx_path = index_path(segment);
 
+    // 인덱스를 먼저 읽는다. 크기를 먼저 재면 그사이 다른 요청이 더 자란 인덱스를 써 놓아
+    // 멀쩡한 것을 "조각보다 앞서 있다"며 버리게 된다.
     let mut existing = std::fs::read_to_string(&idx_path).ok().and_then(|t| parse(&t));
+    let size = std::fs::metadata(segment)?.len();
     if let Some(idx) = &existing {
         if idx.scanned_bytes > size {
             existing = None;
@@ -92,7 +86,9 @@ pub fn update(segment: &Path) -> Result<Index, SegmentError> {
         return Err(SegmentError::NoPcr);
     }
     let index = Index { scanned_bytes, keyframes };
-    write_atomic(&idx_path, &serialize(&index))?;
+    if let Err(e) = write_atomic(&idx_path, serialize(&index).as_bytes()) {
+        eprintln!("인덱스를 저장하지 못했다 {}: {e}", idx_path.display());
+    }
     Ok(index)
 }
 

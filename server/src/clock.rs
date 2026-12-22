@@ -1,4 +1,4 @@
-//! 시각과 날짜. 전부 시스템의 `date`에 맡긴다 —
+//! 시각과 날짜. 달력은 시스템의 `date`에 맡긴다 —
 //! 윤년·월말·시간대를 우리가 다시 구현할 이유가 없고, 보존 삭제가 이 값을 믿는다.
 
 use std::io;
@@ -28,6 +28,11 @@ pub fn days_ago(n: u32) -> io::Result<Day> {
 /// `2026-07-10T03:00:01+09:00`. 기록용이라 실패하면 빈 문자열이다.
 pub fn now() -> String {
     date(&["+%Y-%m-%dT%H:%M:%S%:z"]).unwrap_or_default()
+}
+
+/// epoch 초. 경과 시간을 재는 용도라 시간대가 없다.
+pub fn epoch() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
 }
 
 /// 시스템 TZ의 오프셋. `date +%z`가 주는 `+0900` 그대로.

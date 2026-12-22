@@ -33,7 +33,7 @@ fn tail_pcr(
 }
 
 pub fn build(opts: &HlsOptions, recording: &DayRecording) -> String {
-    let DayRecording { dir, entries, skipped } = recording;
+    let DayRecording { entries, skipped } = recording;
     let mut body = String::new();
     let mut max_ticks = 0u64;
     // 첫 프래그먼트와 불연속 직후에만 PDT를 박는다. 나머지는 플레이어가 EXTINF로 이어 계산한다.
@@ -45,7 +45,7 @@ pub fn build(opts: &HlsOptions, recording: &DayRecording) -> String {
 
         // 녹화 중인 조각은 파일 끝을 쓰지 않으므로 끝 PCR도 필요 없다.
         let tail = (!e.growing)
-            .then(|| tail_pcr(&dir.join(e.name.as_str()), &e.keyframes[last], next_first_pcr))
+            .then(|| tail_pcr(&e.path, &e.keyframes[last], next_first_pcr))
             .transpose();
         let tail = match tail {
             Ok(v) => v,

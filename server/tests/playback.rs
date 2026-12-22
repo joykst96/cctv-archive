@@ -3,6 +3,7 @@
 mod common;
 use common::*;
 use std::fs;
+use std::time::{Duration, SystemTime};
 
 const DAY: &str = "20260710";
 
@@ -55,7 +56,7 @@ fn outputs_match_golden() {
     ] {
         let r = server.get(path);
         assert_eq!(r.status, 200, "{path}");
-        assert_eq!(r.header("cache-control"), Some("no-cache"), "{path}");
+        assert_eq!(r.header("cache-control"), Some("private, no-store"), "{path}");
         golden(name, &r.text());
         // 두 번째 요청은 사이드카에서 읽는다. 결과가 같아야 한다.
         assert_eq!(server.get(path).text(), r.text(), "{path}: 사이드카를 거치자 달라졌다");
@@ -216,12 +217,9 @@ fn write_methods_are_refused() {
     assert!(s.live("cam1", &seg(DAY, "120000")).is_file());
 }
 
-// ── 고칠 것 ──
-// 지금은 실패한다. 2단계에서 고치면서 `#[ignore]`를 뗀다.
-// 지금 실패하는지 보기: cargo test -- --ignored
+// ── 되돌아오면 안 되는 결함 ──
 
 #[test]
-#[ignore = "2단계: 조각 주소의 날짜 칸을 검사하지 않는다"]
 fn date_part_of_segment_url_is_validated() {
     let s = site();
     let name = seg("20200101", "000000");
@@ -231,7 +229,6 @@ fn date_part_of_segment_url_is_validated() {
 }
 
 #[test]
-#[ignore = "2단계: 이관 도중 끊기면 로컬에 남은 조각만 보인다"]
 fn day_split_between_local_and_archive_is_merged() {
     let s = Site::new();
     put(s.archived("cam1", &seg(DAY, "120000")), &steady(0, 20));
@@ -243,7 +240,6 @@ fn day_split_between_local_and_archive_is_merged() {
 }
 
 #[test]
-#[ignore = "2단계: 인덱스 임시 파일을 여러 요청이 같이 쓴다"]
 fn concurrent_requests_never_drop_a_segment() {
     let s = Site::new();
     let names: Vec<String> = (0..6).map(|i| seg(DAY, &format!("12{i:02}00"))).collect();
@@ -265,4 +261,51 @@ fn concurrent_requests_never_drop_a_segment() {
             }
         });
     }
+}
+
+/// 인덱스는 다시 만들 수 있는 사본이다. 저장하지 못해도 재생은 돼야 한다.
+#[test]
+fn plays_even_if_the_index_cannot_be_saved() {
+    let s = Site::new();
+    let name = seg(DAY, "120000");
+    put(s.live("cam1", &name), &steady(0, 20));
+    put(s.live("cam1", ".idx"), b"a file where the directory should be");
+    let body = Server::archive(&s).get("/cam1/20260710/index.m3u8").text();
+    assert!(body.contains(&format!("\n{name}\n")), "{body}");
+}
+
+// ── 상태 ──
+
+#[test]
+fn health_reports_a_stalled_camera_and_failed_flush() {
+    let s = Site::new();
+    let name = seg(&days_ago(0), "000001");
+    put(s.live("cam1", &name), &steady(0, 20));
+    put(s.live("cam2", &name), &steady(0, 20));
+    put(s.record().join("NOT-A-CAM/old.txt"), b"x");
+    let server = Server::archive(&s);
+    let ok = server.get("/health");
+    assert_eq!((ok.status, ok.text().contains(r#""problems":[]"#)), (200, true), "{}", ok.text());
+
+    let hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options().write(true).open(s.live("cam2", &name)).unwrap().set_modified(hour_ago).unwrap();
+    put(s.record().join(".flush-status.json"), br#"{"ok":false,"errors":["cam1/20260710: \"x\""]}"#);
+    let bad = server.get("/health");
+    assert_eq!(bad.status, 503);
+    let text = bad.text();
+    assert!(text.contains("cam2: 녹화가 멈췄습니다. 마지막 기록이 60분 전"), "{text}");
+    assert!(!text.contains("cam1: 녹화"), "{text}");
+    assert!(text.contains(r#"이관에 실패했습니다: cam1/20260710: \"x\""#), "{text}");
+}
+
+/// 로그인 없이 열린 경로라 고장 나도 이유를 말하지 않는다.
+#[test]
+fn healthz_tells_only_whether_recordings_are_readable() {
+    let s = Site::new();
+    let server = Server::start(&s, &[]);
+    let r = server.get("/healthz");
+    assert_eq!((r.status, r.body.len()), (204, 0));
+    fs::remove_dir_all(s.record()).unwrap();
+    let r = server.get("/healthz");
+    assert_eq!((r.status, r.body.len()), (503, 0));
 }

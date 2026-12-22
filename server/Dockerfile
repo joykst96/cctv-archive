@@ -5,6 +5,9 @@
 # :latest 금지 — 무인 환경의 조용한 드리프트를 막는다 (alexxit/go2rtc:1.9.9 와 같은 이유).
 FROM rust:1.97-slim AS builder
 
+# 알림 테스트가 진짜 curl로 요청을 보낸다.
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /build
 
 # 의존성만 먼저 받아 캐시한다. 소스가 바뀌어도 이 층은 다시 안 돈다.
@@ -12,6 +15,7 @@ COPY server/Cargo.toml server/Cargo.lock ./server/
 RUN mkdir -p server/src && echo 'fn main() {}' > server/src/main.rs \
  && cd server && cargo build --release --locked && rm -rf src target/release/archive-server*
 
+COPY server/build.rs ./server/
 COPY design-token/ ./design-token/
 COPY server/assets/ ./server/assets/
 COPY server/tests/ ./server/tests/
@@ -34,9 +38,9 @@ FROM debian:trixie-slim
 
 # tzdata: TZ=Asia/Seoul 이 `date +%z` 로 +0900 을 내려면 필요하다.
 #         이 값이 PDT 오프셋이 된다. 없으면 UTC로 조용히 밀린다.
-# curl:   HEALTHCHECK 용.
+# ca-certificates, curl: HEALTHCHECK와 알림 전송.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends tzdata curl \
+ && apt-get install -y --no-install-recommends tzdata ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/server/target/release/archive-server /usr/local/bin/archive-server
@@ -46,11 +50,12 @@ COPY --from=builder /build/server/target/release/archive-server /usr/local/bin/a
 USER 1000:1000
 
 ENV CCTV_RECORD_DIR=/record \
+    CCTV_STATE_DIR=/state \
     CCTV_BIND=0.0.0.0:8081
 
 EXPOSE 8081
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS http://localhost:8081/cameras.json > /dev/null || exit 1
+  CMD curl -fsS http://localhost:8081/healthz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/archive-server"]

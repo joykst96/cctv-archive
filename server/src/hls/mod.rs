@@ -4,11 +4,11 @@ pub mod playlist;
 pub mod timeline;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::library::{segments_in, CamId, Day, DayDir, Library, SegmentName, SegmentTime};
+use crate::library::{CamId, Day, Library, Segment, SegmentName, SegmentTime};
 use crate::media::index;
-use crate::media::ts::{Keyframe, PCR_TICKS_PER_SEC};
+use crate::media::ts::{Keyframe, SegmentError, PCR_TICKS_PER_SEC};
 
 /// 조각 하나가 이보다 길 수는 없다(-segment_time 600). 두 PCR의 차이가 이를 넘으면
 /// 같은 ffmpeg 실행에서 나온 값이 아니라는 뜻 — 재시작으로 PCR이 0으로 리셋됐다.
@@ -39,6 +39,7 @@ impl HlsOptions {
 /// 읽을 수 있는 조각 하나. `keyframes`는 비어 있지 않다([`index::update`]가 보장한다).
 struct Entry {
     name: SegmentName,
+    path: PathBuf,
     size: u64,
     keyframes: Vec<Keyframe>,
     /// ffmpeg가 지금 이 파일에 쓰고 있다. 마지막 키프레임 뒤의 GOP는 아직 미완성이고,
@@ -58,10 +59,14 @@ impl Entry {
 /// 하루치 조각과 각 조각의 키프레임 인덱스.
 #[derive(Default)]
 pub struct DayRecording {
-    dir: PathBuf,
     entries: Vec<Entry>,
     /// 읽지 못해 건너뛴 조각과 **그 이유.** 하나가 썩었다고 24시간을 버리지 않는다.
     pub skipped: Vec<String>,
+}
+
+fn read(path: &Path) -> Result<(u64, Vec<Keyframe>), SegmentError> {
+    let size = std::fs::metadata(path)?.len();
+    Ok((size, index::update(path)?.keyframes))
 }
 
 impl DayRecording {
@@ -69,37 +74,24 @@ impl DayRecording {
     ///
     /// 완성된 조각은 사이드카를 읽고 곧장 돌아온다. 녹화 중인 조각만 늘어난 부분을 훑는다.
     pub fn load(library: &Library, cam: &CamId, day: &Day) -> io::Result<Self> {
-        let Some(DayDir { path: dir, live }) = library.day_dir(cam, day) else {
-            return Ok(Self::default());
-        };
-        let names = segments_in(&dir)?;
-        // 디렉터리 **전체**에서 가장 나중 조각이 지금 녹화 중인 조각이다.
-        // 이관된 날짜 폴더에는 녹화 중인 조각이 없다 — 구분하지 않으면
-        // 그날의 마지막 조각을 "자라는 중"으로 오해해 꼬리를 잘라낸다.
-        let newest = if live { names.last().cloned() } else { None };
-
-        let mut entries = Vec::new();
-        let mut skipped = Vec::new();
-        for name in names.into_iter().filter(|n| n.day() == *day) {
-            let path = dir.join(name.as_str());
-            let size = match std::fs::metadata(&path) {
-                Ok(m) => m.len(),
-                Err(e) => {
-                    skipped.push(format!("{name}: {e}"));
-                    continue;
+        let mut day_recording = Self::default();
+        for Segment { name, mut path, growing } in library.day_segments(cam, day)? {
+            let mut result = read(&path);
+            // 목록을 만든 뒤 이관자가 옮겼을 수 있다. 새 자리에서 한 번 더 찾는다.
+            if matches!(&result, Err(SegmentError::Io(e)) if e.kind() == io::ErrorKind::NotFound) {
+                if let Some(moved) = library.segment_path(cam, day, &name) {
+                    result = read(&moved);
+                    path = moved;
                 }
-            };
-            match index::update(&path) {
-                Ok(idx) => entries.push(Entry {
-                    growing: newest.as_ref() == Some(&name),
-                    name,
-                    size,
-                    keyframes: idx.keyframes,
-                }),
-                Err(e) => skipped.push(format!("{name}: {e}")),
+            }
+            match result {
+                Ok((size, keyframes)) => {
+                    day_recording.entries.push(Entry { name, path, size, keyframes, growing });
+                }
+                Err(e) => day_recording.skipped.push(format!("{name}: {e}")),
             }
         }
-        Ok(DayRecording { dir, entries, skipped })
+        Ok(day_recording)
     }
 
     pub fn is_empty(&self) -> bool {

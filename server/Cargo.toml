@@ -1,13 +1,23 @@
 [package]
 name = "archive-server"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 argon2 = "0.5.3"
 axum = "0.8.9"
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "net", "fs", "io-util"] }
+blake2 = "0.10.6"
+form_urlencoded = "1.2.2"
+getrandom = "0.4.3"
+serde_json = "1.0.157"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "sync", "time"] }
 tokio-util = { version = "0.7.18", features = ["io"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+# 비밀번호 해시는 일부러 느린 계산이다. 최적화 없이는 테스트가 그것만 기다린다.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

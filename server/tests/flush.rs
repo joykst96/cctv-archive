@@ -15,7 +15,11 @@ fn seg(date: &str, time: &str) -> String {
 }
 
 fn flush(s: &Site) -> Output {
-    s.run(&["flush"], &[("CCTV_RETENTION_DAYS", "60")])
+    flush_with(s, &[], &[])
+}
+
+fn flush_with(s: &Site, flags: &[&str], env: &[(&str, &str)]) -> Output {
+    s.run(&[&["flush"], flags].concat(), &[&[("CCTV_RETENTION_DAYS", "60")], env].concat())
 }
 
 fn status(s: &Site) -> String {
@@ -98,7 +102,7 @@ fn rewrites_a_corrupt_archive_copy_before_deleting() {
 
 /// 하나라도 옮기지 못하면 그날 로컬은 **하나도** 지우지 않고, 보존 삭제도 멈춘다.
 #[test]
-fn failure_keeps_local_files_and_stops_retention() {
+fn failure_keeps_local_files_but_not_expired_ones() {
     let (s, _, names) = with_finished_day();
     let expired = s.archived("cam1", &seg(&days_ago(400), "120000"));
     put(expired.clone(), b"old");
@@ -110,7 +114,8 @@ fn failure_keeps_local_files_and_stops_retention() {
     for n in &names {
         assert!(s.live("cam1", n).is_file(), "{n}: 이관이 실패했는데 지웠다");
     }
-    assert!(expired.is_file(), "이관이 실패했는데 보존 삭제가 돌았다");
+    // 아카이브가 가득 차서 실패한 것이라면, 지우지 않는 한 영영 회복되지 않는다.
+    assert!(!expired.exists(), "이관 실패가 보존 삭제를 막았다");
     assert!(status(&s).contains(r#""ok":false"#));
 }
 
@@ -198,16 +203,16 @@ fn dangerous_retention_values_are_refused() {
     }
 }
 
-// ── 고칠 것 ──
+// ── 되돌아오면 안 되는 결함 ──
 
 /// 정전 뒤 남는 빈 조각 하나 때문에 그날 이관과 **모든** 보존 삭제가 영원히 멈춘다.
 /// NAS가 차고, 이어서 로컬 디스크가 차면 녹화가 멈춘다.
 #[test]
-#[ignore = "2단계: 읽지 못하는 조각이 이관과 순환삭제를 막는다"]
 fn unreadable_segment_does_not_block_the_day_or_retention() {
     let (s, day, names) = with_finished_day();
     let empty = seg(&day, "103000");
     put(s.live("cam1", &empty), b"");
+    put(s.live("cam1", &seg(&days_ago(0), "001001")), &steady(2400 * HZ, 20));
     let expired = s.archived("cam1", &seg(&days_ago(400), "120000"));
     put(expired.clone(), b"old");
     flush(&s);
@@ -217,4 +222,117 @@ fn unreadable_segment_does_not_block_the_day_or_retention() {
         s.live("cam1", &empty).is_file() || s.archived("cam1", &empty).is_file(),
         "읽지 못한 조각을 흔적 없이 버렸다"
     );
+}
+
+/// 시계가 미래로 튀면 멀쩡한 녹화가 전부 "보존기간이 지난 것"이 된다.
+#[test]
+fn refuses_to_delete_many_days_at_once() {
+    let s = Site::new();
+    let days: Vec<_> = (100..108).map(|n| s.archived("cam1", &seg(&days_ago(n), "120000"))).collect();
+    days.iter().for_each(|p| put(p.clone(), b"x"));
+    let one = s.archived("cam2", &seg(&days_ago(100), "120000"));
+    put(one.clone(), b"x");
+
+    assert!(!flush(&s).status.success(), "거절했으면 실패로 끝나야 알림이 간다");
+    assert!(days.iter().chain([&one]).all(|p| p.is_file()), "일부를 지웠다");
+    assert!(status(&s).contains("8일치"), "{}", status(&s));
+
+    fs::remove_dir_all(days[0].parent().unwrap()).unwrap();
+    assert!(flush(&s).status.success(), "7일까지는 평소처럼 지운다");
+    assert!(days.iter().chain([&one]).all(|p| !p.exists()));
+}
+
+#[test]
+fn bulk_delete_works_when_asked() {
+    let s = Site::new();
+    let days: Vec<_> = (100..120).map(|n| s.archived("cam1", &seg(&days_ago(n), "120000"))).collect();
+    days.iter().for_each(|p| put(p.clone(), b"x"));
+    assert!(flush_with(&s, &["--allow-bulk-delete"], &[]).status.success());
+    assert!(days.iter().all(|p| !p.exists()));
+}
+
+/// NAS가 붙지 않은 빈 폴더에 "이관"하면 로컬 디스크로 옮기고 원본을 지우게 된다.
+#[test]
+fn missing_marker_stops_everything() {
+    let (s, _, names) = with_finished_day();
+    let env = [("CCTV_ARCHIVE_MARKER", ".cctv-archive")];
+    let expired = s.archived("cam1", &seg(&days_ago(100), "120000"));
+    put(expired.clone(), b"x");
+    assert!(!flush_with(&s, &[], &env).status.success());
+    assert!(names.iter().all(|n| s.live("cam1", n).is_file() && !s.archived("cam1", n).exists()));
+    assert!(expired.is_file());
+    assert!(status(&s).contains("표시 파일이 없다"), "{}", status(&s));
+
+    put(s.archive().join(".cctv-archive"), b"");
+    assert!(flush_with(&s, &[], &env).status.success());
+    assert!(names.iter().all(|n| s.archived("cam1", n).is_file()));
+}
+
+/// 실패해도 마지막으로 성공한 때는 기억한다. 알림이 이 값을 본다.
+#[test]
+fn failure_keeps_the_last_success_time() {
+    let (s, _, names) = with_finished_day();
+    let last = |s: &Site| status(s).split_once(r#""last_success":"#).unwrap().1.split(',').next().unwrap().to_string();
+    put(s.archived("cam1", &names[2]).join("blocker"), b"x");
+    assert!(!flush(&s).status.success());
+    assert_eq!(last(&s), "null");
+    fs::remove_dir_all(s.archived("cam1", &names[2])).unwrap();
+    assert!(flush(&s).status.success());
+    let success = last(&s);
+    assert!(success.parse::<u64>().is_ok(), "{success}");
+    fs::remove_dir_all(s.archive()).unwrap();
+    fs::write(s.archive(), b"not a directory").unwrap();
+    assert!(!flush(&s).status.success());
+    assert_eq!(last(&s), success);
+}
+
+/// 오타가 진짜 이관으로 돌면 안 된다.
+#[test]
+fn unknown_arguments_are_refused() {
+    let (s, _, _) = with_finished_day();
+    let before = s.snapshot();
+    for args in [&["flush", "--dryrun"][..], &["flush", "--dry-run", "x"], &["flsh"], &["auth"], &["index", "--all"]] {
+        assert!(!s.run(args, &[]).status.success(), "{args:?}");
+    }
+    assert_eq!(s.snapshot(), before);
+}
+
+/// 달력에 없는 날짜 폴더는 우리 것이 아니다.
+#[test]
+fn retention_ignores_impossible_dates() {
+    let s = Site::new();
+    for d in ["00000000", "20201301", "20200100"] {
+        put(s.archive().join("cam1").join(d).join("keep.ts"), b"x");
+    }
+    assert!(flush(&s).status.success());
+    for d in ["00000000", "20201301", "20200100"] {
+        assert!(s.archive().join("cam1").join(d).join("keep.ts").is_file(), "{d}");
+    }
+}
+
+/// 시계가 뒤로 가면 이미 옮긴 이름이 다시 쓰인다. 어느 쪽도 버리면 안 된다.
+#[test]
+fn same_name_different_recording_keeps_both() {
+    let (s, day, names) = with_finished_day();
+    let earlier = steady(9000 * HZ, 60);
+    put(s.archived("cam1", &names[0]), &earlier);
+    let later = fs::read(s.live("cam1", &names[0])).unwrap();
+    assert!(flush(&s).status.success());
+    assert_eq!(fs::read(s.archived("cam1", &names[0])).unwrap(), later);
+    let kept = fs::read_dir(s.archive().join("cam1").join(&day)).unwrap().map(|e| e.unwrap().path());
+    let kept: Vec<_> = kept.filter(|p| p.to_string_lossy().contains(".conflict-")).collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(fs::read(&kept[0]).unwrap(), earlier, "먼저 옮긴 녹화가 사라졌다");
+}
+
+/// 시계가 미래로 튀었다 돌아오면 미래 이름의 조각이 남는다. 그래도 쓰고 있는 조각은 건드리지 않는다.
+#[test]
+fn future_named_leftover_does_not_expose_the_open_segment() {
+    let s = Site::new();
+    put(s.live("cam1", "seg_20990101_000001.ts"), &steady(0, 20));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let open = s.live("cam1", &seg(&days_ago(1), "235001"));
+    put(open.clone(), &steady(600 * HZ, 20));
+    assert!(flush(&s).status.success());
+    assert!(open.is_file(), "쓰고 있는 조각을 옮겼다");
 }

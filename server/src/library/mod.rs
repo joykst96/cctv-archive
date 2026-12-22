@@ -10,6 +10,7 @@
 
 mod name;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,7 +39,11 @@ pub struct Day(String);
 
 impl Day {
     pub fn parse(s: &str) -> Option<Self> {
-        (s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit())).then(|| Day(s.to_string()))
+        let ok = s.len() == 8
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && ("01"..="12").contains(&&s[4..6])
+            && ("01"..="31").contains(&&s[6..8]);
+        ok.then(|| Day(s.to_string()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -67,11 +72,20 @@ pub fn segments_in(dir: &Path) -> io::Result<Vec<SegmentName>> {
     Ok(names)
 }
 
-/// 하루치 조각이 있는 디렉터리.
-pub struct DayDir {
+/// 없는 디렉터리는 비어 있는 것과 같다.
+fn segments_if_any(dir: &Path) -> io::Result<Vec<SegmentName>> {
+    match segments_in(dir) {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+/// 디스크에 있는 조각 하나.
+pub struct Segment {
+    pub name: SegmentName,
     pub path: PathBuf,
-    /// ffmpeg가 이 디렉터리에 지금 쓰고 있다.
-    pub live: bool,
+    /// ffmpeg가 지금 쓰고 있다.
+    pub growing: bool,
 }
 
 pub struct Library {
@@ -82,27 +96,44 @@ pub struct Library {
 }
 
 impl Library {
-    /// **로컬이 이긴다** — 이관 도중이라 아카이브가 아직 불완전할 수 있고,
-    /// 로컬은 검증이 끝나야 지워지기 때문이다.
-    pub fn day_dir(&self, cam: &CamId, day: &Day) -> Option<DayDir> {
-        let live = self.record_root.join(cam.as_str());
-        if segments_in(&live).is_ok_and(|names| names.iter().any(|n| n.day() == *day)) {
-            return Some(DayDir { path: live, live: true });
+    /// 하루치 조각을 시간순으로. 이관이 삭제 도중에 끊기면 하루가 로컬과 아카이브에
+    /// 나뉘어 있으므로 **조각마다** 합친다. 양쪽에 있으면 로컬을 쓴다.
+    pub fn day_segments(&self, cam: &CamId, day: &Day) -> io::Result<Vec<Segment>> {
+        let record_dir = self.record_root.join(cam.as_str());
+        let local = segments_if_any(&record_dir)?;
+        // 디렉터리 **전체**에서 가장 나중 조각이 지금 녹화 중인 조각이다.
+        let newest = local.last().cloned();
+
+        let mut found = BTreeMap::new();
+        // 녹화 중인 날은 이관된 적이 없다. NAS가 멈춰도 오늘은 볼 수 있어야 하므로 건드리지 않는다.
+        if newest.as_ref().is_none_or(|n| n.day() != *day) {
+            let archive_dir = self.archive_day(cam, day);
+            for name in segments_if_any(&archive_dir)? {
+                let path = archive_dir.join(name.as_str());
+                found.insert(name, path);
+            }
         }
-        let archived = self.archive_root.join(cam.as_str()).join(day.as_str());
-        archived.is_dir().then_some(DayDir { path: archived, live: false })
+        for name in local.into_iter().filter(|n| n.day() == *day) {
+            let path = record_dir.join(name.as_str());
+            found.insert(name, path);
+        }
+        Ok(found
+            .into_iter()
+            .map(|(name, path)| Segment { growing: newest.as_ref() == Some(&name), name, path })
+            .collect())
+    }
+
+    fn archive_day(&self, cam: &CamId, day: &Day) -> PathBuf {
+        self.archive_root.join(cam.as_str()).join(day.as_str())
     }
 
     /// 조각 하나의 실제 위치.
-    ///
-    /// ⚠ `day`는 검사하지 않은 문자열이다. 2단계에서 [`Day`]로 바꾼다
-    /// (테스트 `date_part_of_segment_url_is_validated`).
-    pub fn segment_path(&self, cam: &CamId, day: &str, name: &SegmentName) -> Option<PathBuf> {
-        let live = self.record_root.join(cam.as_str()).join(name.as_str());
-        if live.is_file() {
-            return Some(live);
+    pub fn segment_path(&self, cam: &CamId, day: &Day, name: &SegmentName) -> Option<PathBuf> {
+        let local = self.record_root.join(cam.as_str()).join(name.as_str());
+        if local.is_file() {
+            return Some(local);
         }
-        let archived = self.archive_root.join(cam.as_str()).join(day).join(name.as_str());
+        let archived = self.archive_day(cam, day).join(name.as_str());
         archived.is_file().then_some(archived)
     }
 

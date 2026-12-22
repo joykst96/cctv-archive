@@ -10,9 +10,15 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use crate::clock;
+use crate::files::write_atomic;
 use crate::config::Config;
 use crate::library::{segments_in, Day, Library, SegmentName};
 use crate::media::index;
+use crate::random;
+
+/// 보존 삭제가 한 번에 지울 수 있는 카메라당 날짜 수. 평소에는 하루에 하나다.
+/// 이보다 많으면 시계가 미래로 튀었거나 설정을 잘못 고친 것일 수 있다.
+const MAX_EXPIRED_DAYS: usize = 7;
 
 /// 비교·복사 버퍼. NFS rsize/wsize가 256KB라 그 배수로 잡는다.
 const CHUNK: usize = 1 << 20;
@@ -90,6 +96,20 @@ fn copy_and_verify(src: &Path, dst: &Path, report: &mut Report) -> io::Result<()
     Ok(())
 }
 
+/// 같은 이름의 **다른** 녹화가 이미 있으면 이름을 바꿔 남긴다.
+///
+/// 시계가 뒤로 가면(서머타임, 정전 뒤 잘못된 시각) ffmpeg가 이미 옮긴 이름을 다시 쓴다.
+/// 덮어쓰면 유일본이 사라진다. 상한 사본일 수도 있지만 여기서는 구별할 수 없다.
+fn set_aside_if_different(src: &Path, dst: &Path) -> io::Result<()> {
+    if !dst.is_file() || files_equal(src, dst)? {
+        return Ok(());
+    }
+    let mut kept = dst.as_os_str().to_owned();
+    kept.push(format!(".conflict-{}", random::suffix()));
+    eprintln!("  같은 이름의 다른 녹화가 이미 있다. 남겨 둔다: {}", Path::new(&kept).display());
+    std::fs::rename(dst, &kept)
+}
+
 /// 하루치를 옮긴다. **모든 조각이 검증된 뒤에야** 로컬을 지운다.
 fn flush_day(
     library: &Library,
@@ -120,15 +140,19 @@ fn flush_day(
     for name in &names {
         // 인덱스가 없으면 만들어서 함께 옮긴다. 그래야 과거 날짜도 동적 m3u8이 나온다.
         let (src, dst) = (src_dir.join(name.as_str()), dst_dir.join(name.as_str()));
-        index::update(&src).map_err(|e| io::Error::other(e.to_string()))?;
+        // 읽지 못하는 조각도 바이트 그대로 옮긴다. 정전 뒤 남은 빈 파일 하나 때문에
+        // 이관이 멈추면 디스크가 차고, 결국 녹화가 멈춘다.
+        if let Err(e) = index::update(&src) {
+            eprintln!("  {cam}/{name}: {e}. 그대로 옮긴다");
+        }
+        set_aside_if_different(&src, &dst)?;
         copy_and_verify(&src, &dst, report)?;
 
         let idx_name = format!("{name}.idx");
-        copy_and_verify(
-            &src_dir.join(".idx").join(&idx_name),
-            &dst_dir.join(".idx").join(&idx_name),
-            report,
-        )?;
+        let idx = src_dir.join(".idx").join(&idx_name);
+        if idx.is_file() {
+            copy_and_verify(&idx, &dst_dir.join(".idx").join(&idx_name), report)?;
+        }
     }
 
     // 여기까지 왔으면 전부 NAS에 있고 바이트가 같다.
@@ -146,56 +170,100 @@ fn flush_day(
 /// **로컬은 건드리지 않는다.** 로컬 삭제는 이관 검증이 끝난 뒤에만, `flush_day`가 한다.
 /// 여기서 지우는 것은 유일본이므로, cutoff 계산이 틀리면 되돌릴 수 없다 —
 /// 그래서 날짜 산술을 직접 하지 않고 `date`에 맡긴다.
-fn retain(cfg: &Config, dry_run: bool) -> io::Result<Vec<String>> {
+fn retain(cfg: &Config, options: Options) -> io::Result<Vec<String>> {
     if cfg.retention_days == 0 {
         return Ok(Vec::new());
     }
     let archive_root = &cfg.library.archive_root;
-    nas_alive(archive_root)?;
     let cutoff = clock::days_ago(cfg.retention_days)?;
-    let mut removed = Vec::new();
 
-    let Ok(cams) = std::fs::read_dir(archive_root) else { return Ok(removed) };
-    for cam in cams.filter_map(|e| e.ok()) {
+    // 전부 고른 다음에 지운다. 고르다가 이상하면 하나도 지우지 않는다.
+    let mut expired = Vec::new();
+    let cams = match std::fs::read_dir(archive_root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()), // 아직 이관한 적이 없다
+        result => result?,
+    };
+    for cam in cams {
+        let cam = cam?;
         if !cam.file_type()?.is_dir() {
             continue;
         }
-        for dirent in std::fs::read_dir(cam.path())?.filter_map(|e| e.ok()) {
+        let before = expired.len();
+        for dirent in std::fs::read_dir(cam.path())? {
+            let dirent = dirent?;
             let Some(day) = Day::parse(&dirent.file_name().to_string_lossy()) else {
                 continue; // 날짜 폴더가 아니다
             };
-            if day >= cutoff {
-                continue;
+            if day < cutoff {
+                expired.push((format!("{}/{day}", cam.file_name().to_string_lossy()), dirent.path()));
             }
-            let label = format!("{}/{day}", cam.file_name().to_string_lossy());
-            if dry_run {
-                eprintln!("  [dry-run] 삭제 대상 {label}");
-            } else {
-                std::fs::remove_dir_all(dirent.path())?;
-            }
-            removed.push(label);
         }
+        let count = expired.len() - before;
+        if count > MAX_EXPIRED_DAYS && !options.allow_bulk_delete {
+            return Err(io::Error::other(format!(
+                "{} 에서 한 번에 {count}일치를 지우려 한다. 시계와 CCTV_RETENTION_DAYS를 확인하고, \
+                 맞으면 flush --allow-bulk-delete 로 한 번 실행할 것",
+                cam.file_name().to_string_lossy()
+            )));
+        }
+    }
+
+    let mut removed = Vec::new();
+    for (label, path) in expired {
+        if options.dry_run {
+            eprintln!("  [dry-run] 삭제 대상 {label}");
+        } else {
+            std::fs::remove_dir_all(path)?;
+        }
+        removed.push(label);
     }
     Ok(removed)
 }
 
-/// 마지막 실행 결과. 서버가 `/health`로 노출한다.
+/// 마지막 실행 결과. 서버가 `/health`와 알림에 쓴다.
 /// **DB가 아니라 관측 결과의 기록**이다. 이걸 잃어도 시스템 상태는 파일시스템에 그대로 있다.
-fn write_status(library: &Library, report: &Report, retained: &[String]) {
-    let ts = clock::now();
-    let errs: Vec<String> = report.errors.iter().map(|e| format!("{e:?}")).collect();
+fn write_status(library: &Library, report: &Report, retained: usize) {
+    let path = library.flush_status_path();
+    let ok = report.errors.is_empty();
+    let last_success = if ok { Some(clock::epoch()) } else { Status::read(library).last_success };
     let json = format!(
-        r#"{{"at":"{ts}","ok":{},"flushed":{},"copied_bytes":{},"deleted_files":{},"retained_removed":{},"errors":[{}]}}"#,
-        report.errors.is_empty(),
+        r#"{{"at":"{}","ok":{ok},"flushed":{},"copied_bytes":{},"deleted_files":{},"retained_removed":{retained},"last_success":{},"errors":{}}}"#,
+        clock::now(),
         report.flushed_days.len(),
         report.copied_bytes,
         report.deleted_files,
-        retained.len(),
-        errs.join(",")
+        serde_json::json!(last_success),
+        serde_json::json!(report.errors),
     );
-    let path = library.flush_status_path();
-    if let Err(e) = std::fs::write(&path, json) {
+    if let Err(e) = write_atomic(&path, json.as_bytes()) {
         eprintln!("상태 파일을 쓰지 못했다 {}: {e}", path.display());
+    }
+}
+
+/// 이관자가 남긴 기록.
+#[derive(Default)]
+pub struct Status {
+    /// 마지막으로 전부 성공한 시각(epoch 초).
+    pub last_success: Option<u64>,
+    pub errors: Vec<String>,
+    pub raw: serde_json::Value,
+}
+
+impl Status {
+    /// 없거나 깨졌으면 빈 기록이다. 한 번도 성공하지 않은 것과 같게 다룬다.
+    pub fn read(library: &Library) -> Self {
+        let raw: serde_json::Value = std::fs::read_to_string(library.flush_status_path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        Status {
+            last_success: raw["last_success"].as_u64(),
+            errors: raw["errors"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|e| e.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
+            raw,
+        }
     }
 }
 
@@ -217,13 +285,17 @@ fn flush_all(library: &Library, dry_run: bool) -> io::Result<Report> {
 
         // 지금 ffmpeg가 쓰고 있는 조각. 자정 직후에는 **어제 날짜**일 수 있다
         // (23:50 조각이 00:00:01까지 열려 있다). 그 날짜는 통째로 건너뛴다.
-        let live_day = newest.day();
+        //
+        // 이름만 믿지 않는다. 시계가 튀었다 돌아오면 미래 이름의 조각이 계속 "가장 나중"이라
+        // 진짜 쓰고 있는 조각이 보호받지 못한다. 마지막으로 쓴 파일의 날짜도 건너뛴다.
+        let written = |n: &&SegmentName| dirent.path().join(n.as_str()).metadata().and_then(|m| m.modified()).ok();
+        let live_days = [Some(newest), names.iter().max_by_key(written)].map(|n| n.map(SegmentName::day));
 
         let mut days: Vec<Day> = names.iter().map(SegmentName::day).collect();
         days.dedup();
 
         for day in days {
-            if day >= today || day == live_day {
+            if day >= today || live_days.contains(&Some(day.clone())) {
                 report.skipped_days.push(format!("{cam}/{day}"));
                 continue;
             }
@@ -235,10 +307,57 @@ fn flush_all(library: &Library, dry_run: bool) -> io::Result<Report> {
     Ok(report)
 }
 
-/// 이관하고, 성공했으면 순환삭제까지. 옮기지 못한 날이 있으면 `false`.
-pub fn run(cfg: &Config, dry_run: bool) -> io::Result<bool> {
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    pub dry_run: bool,
+    /// 보존 삭제가 한 번에 여러 날을 지워도 된다([`MAX_EXPIRED_DAYS`]).
+    pub allow_bulk_delete: bool,
+}
+
+/// 표시 파일이 없으면 진짜 아카이브가 아니다. NAS가 붙지 않은 빈 폴더에 쓰면
+/// 로컬 디스크를 채우면서 "이관했다"며 원본을 지운다.
+fn archive_is_real(cfg: &Config) -> io::Result<()> {
+    let Some(marker) = &cfg.archive_marker else { return Ok(()) };
+    let path = cfg.library.archive_root.join(marker);
+    if path.is_file() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "아카이브 표시 파일이 없다: {}. NAS가 마운트되지 않았을 수 있다",
+        path.display()
+    )))
+}
+
+/// 보존기간이 지난 것을 지우고, 끝난 날을 옮긴다. 하나라도 실패하면 `false`.
+pub fn run(cfg: &Config, options: Options) -> io::Result<bool> {
+    let result = run_inner(cfg, options);
+    if let (Err(e), false) = (&result, options.dry_run) {
+        // 시작도 못 했다는 것까지 남겨야 알림이 나간다.
+        let report = Report { errors: vec![e.to_string()], ..Report::default() };
+        write_status(&cfg.library, &report, 0);
+    }
+    result
+}
+
+fn run_inner(cfg: &Config, options: Options) -> io::Result<bool> {
+    let dry_run = options.dry_run;
     let started = std::time::Instant::now();
-    let r = flush_all(&cfg.library, dry_run)?;
+    archive_is_real(cfg)?;
+
+    // 순환삭제가 먼저다. 아카이브가 가득 차서 이관이 실패할 때, 지우지 않으면 영영 공간이 생기지 않는다.
+    // 보존기간이 지난 것만 지우므로 이관의 성패와는 상관이 없다.
+    let mut retention_error = None;
+    let retained = retain(cfg, options).unwrap_or_else(|e| {
+        eprintln!("  순환삭제 실패: {e}");
+        retention_error = Some(format!("순환삭제: {e}"));
+        Vec::new()
+    });
+    if !retained.is_empty() {
+        eprintln!("  보존기간 초과 삭제: {}", retained.join(", "));
+    }
+
+    let mut r = flush_all(&cfg.library, dry_run)?;
+    r.errors.extend(retention_error);
     eprintln!(
         "{}이관 {}일치, 복사 {}파일 {:.1}GB, 로컬 삭제 {}파일, {:.1}초",
         if dry_run { "[dry-run] " } else { "" },
@@ -258,22 +377,8 @@ pub fn run(cfg: &Config, dry_run: bool) -> io::Result<bool> {
         eprintln!("  실패: {e}");
     }
 
-    // 순환삭제는 이관이 성공했을 때만. 실패한 채로 지우면 유일본이 사라진다.
-    let ok = r.errors.is_empty();
-    let retained = if ok {
-        retain(cfg, dry_run).unwrap_or_else(|e| {
-            eprintln!("  순환삭제 실패: {e}");
-            Vec::new()
-        })
-    } else {
-        eprintln!("  이관 실패로 순환삭제를 건너뛴다");
-        Vec::new()
-    };
-    if !retained.is_empty() {
-        eprintln!("  보존기간 초과 삭제: {}", retained.join(", "));
-    }
     if !dry_run {
-        write_status(&cfg.library, &r, &retained);
+        write_status(&cfg.library, &r, retained.len());
     }
-    Ok(ok)
+    Ok(r.errors.is_empty())
 }

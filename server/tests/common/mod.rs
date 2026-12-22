@@ -147,22 +147,39 @@ pub fn put(path: PathBuf, body: &[u8]) {
 
 // ── 서버 프로세스와 HTTP ──────────────────────────────────────
 
+pub const PASSWORD: &str = "correct horse battery";
+pub const FORM: (&str, &str) = ("Content-Type", "application/x-www-form-urlencoded");
+
+pub fn hash_password(site: &Site, password: &str) -> Output {
+    let mut child = site
+        .command(&["hash-password"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(password.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
 pub struct Server {
     child: Child,
     port: u16,
+    /// 요청에 `Cookie`를 직접 주지 않으면 이것을 붙인다.
+    cookie: Option<String>,
 }
 
 impl Server {
-    pub fn start(mut command: Command, bind_var: &str) -> Self {
+    fn spawn(mut command: Command) -> Self {
         // 0번 포트로 빈 자리를 얻고 놓아준다. 바이너리는 실제 포트를 알려주지 않는다.
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let child = command
-            .env(bind_var, format!("127.0.0.1:{port}"))
+            .env("CCTV_BIND", format!("127.0.0.1:{port}"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let mut server = Server { child, port };
+        let mut server = Server { child, port, cookie: None };
         let deadline = Instant::now() + Duration::from_secs(20);
         while TcpStream::connect(("127.0.0.1", port)).is_err() {
             if let Some(status) = server.child.try_wait().unwrap() {
@@ -173,8 +190,30 @@ impl Server {
         }
         server
     }
+    /// 로그인하지 않은 서버.
+    pub fn start(site: &Site, env: &[(&str, &str)]) -> Self {
+        let file = site.root().join("secrets/auth_hash");
+        if !file.exists() {
+            let out = hash_password(site, PASSWORD);
+            assert!(out.status.success());
+            put(file, &out.stdout);
+        }
+        let mut command = site.command(&[]);
+        command.envs(env.iter().copied());
+        Self::spawn(command)
+    }
+    /// 로그인까지 마친 서버. 재생을 시험하는 테스트가 쓴다.
     pub fn archive(site: &Site) -> Self {
-        Self::start(site.command(&[]), "CCTV_BIND")
+        let mut server = Self::start(site, &[]);
+        server.cookie = Some(server.login(PASSWORD, "/").cookie());
+        server
+    }
+    pub fn login(&self, password: &str, next: &str) -> Response {
+        self.login_with(password, next, &[])
+    }
+    pub fn login_with(&self, password: &str, next: &str, headers: &[(&str, &str)]) -> Response {
+        let body = format!("next={next}&password={}", password.replace(' ', "+"));
+        self.post("/login", &[&[FORM], headers].concat(), body.as_bytes())
     }
     pub fn get(&self, path: &str) -> Response {
         self.send("GET", path, &[], b"").unwrap()
@@ -194,18 +233,43 @@ impl Server {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> Option<Response> {
+        let mut s = self.request(method, path, headers, body)?;
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).ok()?;
+        Response::parse(&raw)
+    }
+    /// 답을 기다리지 않고 끊는다.
+    pub fn send_and_hang_up(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        after: Duration,
+    ) {
+        let _open = self.request(method, path, headers, body).unwrap();
+        std::thread::sleep(after);
+    }
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Option<TcpStream> {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n");
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        if let (Some(c), false) = (&self.cookie, headers.iter().any(|(k, _)| *k == "Cookie")) {
+            head.push_str(&format!("Cookie: {c}\r\n"));
+        }
         head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
         s.write_all(head.as_bytes()).ok()?;
         s.write_all(body).ok()?;
-        let mut raw = Vec::new();
-        s.read_to_end(&mut raw).ok()?;
-        Response::parse(&raw)
+        Some(s)
     }
 }
 
@@ -237,6 +301,10 @@ impl Response {
     }
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+    /// `Set-Cookie`에서 브라우저가 되돌려 보낼 부분만.
+    pub fn cookie(&self) -> String {
+        self.header("set-cookie").expect("쿠키가 없다").split(';').next().unwrap().to_string()
     }
     pub fn text(&self) -> String {
         String::from_utf8(self.body.clone()).unwrap()

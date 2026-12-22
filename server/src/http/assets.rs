@@ -9,7 +9,7 @@ use axum::response::{Html, IntoResponse, Response};
 /// CCTV를 확인해야 하는 순간이 진짜로 필요한 순간이다. 버전 드리프트도 막는다
 /// (`alexxit/go2rtc:1.9.9`를 박아둔 것과 같은 이유).
 /// hls.js 1.6.15, sha256 413a83e2bb0c77ed0bf0be105d539d17ef45dfd984a0b13ecd3b14a901383938
-pub const HLS_JS: &str = include_str!("../../assets/hls.min.js");
+const HLS_JS: &str = include_str!("../../assets/hls.min.js");
 
 /// 디자인 토큰은 `design-token/`이 유일한 출처다. 복사본을 만들지 않는다.
 const TOKENS_CSS: &str = include_str!("../../../design-token/tokens.css");
