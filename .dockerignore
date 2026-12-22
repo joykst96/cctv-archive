@@ -9,6 +9,10 @@ go2rtc/
 .claude/
 .git/
 
-# 자격증명이 빌드 컨텍스트로 들어가면 안 된다
+# 자격증명과 서버 고유 정보가 빌드 컨텍스트로 들어가면 안 된다
+*.local
+*.local.*
+cloudflared/
+docker-compose.yml
 .env
 secrets/

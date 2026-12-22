@@ -18,6 +18,10 @@
 /server/target/
 .flush-status.json
 
+# 이 서버에만 해당하는 문서와 설정 (주소, 도메인, 마운트 등)
+*.local
+*.local.*
+
 # 로컬 작업 문서 (시스템·개인 정보 포함)
 /HANDOFF.md
 /cctv-archive-plan.md
