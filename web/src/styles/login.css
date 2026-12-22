@@ -1,0 +1,29 @@
+/* 로그인 전에 열리는 유일한 스타일이다. 뷰어의 것을 여기 넣지 않는다. */
+@import "../design-tokens/tokens.css";
+@import "../design-tokens/base.css";
+@import "../design-tokens/ui.css";
+@import "./app.tokens.css";
+
+body {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: var(--inset-lg);
+}
+.login {
+  display: grid;
+  gap: var(--action-gap);
+  width: 100%;
+  max-width: var(--login-width);
+}
+.login-title {
+  margin: 0;
+  font: var(--font-title);
+}
+.login-error {
+  margin: 0;
+  color: var(--color-danger);
+}
+.login-error:empty {
+  display: none;
+}

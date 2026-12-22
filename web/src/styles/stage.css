@@ -1,0 +1,167 @@
+/* 영상 칸. 폭과 높이는 Stages.tsx가 재서 넣는다(--video-width, --video-height). */
+.stages {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--stage-gap);
+}
+.stages:focus {
+  outline: var(--focus-ring-width) solid transparent;
+}
+.stage {
+  position: relative;
+  flex: none;
+  width: var(--video-width);
+  height: var(--video-height);
+  overflow: hidden;
+  border-radius: var(--stage-radius);
+  background: var(--stage-bg);
+}
+.stage-zoom,
+.stage-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* 칸이 넘치는 부분을 자르므로 초점 표시를 안쪽에 그린다. */
+.stage-video:focus-visible {
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+.stages:fullscreen .stage {
+  border-radius: 0;
+}
+
+.hold-layer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: var(--stage-native-controls);
+  left: 0;
+  touch-action: none; /* 누른 채 손가락이 흔들려도 페이지가 밀리면 안 된다 */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.hold-layer[data-zoomed="true"] {
+  bottom: 0;
+  cursor: grab;
+}
+.hold-layer[data-zoomed="true"]:active {
+  cursor: grabbing;
+}
+
+.stage-pill {
+  position: absolute;
+  top: var(--gap-md);
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding: var(--inset-xs) var(--inset-sm);
+  border-radius: var(--radius-pill);
+  background: var(--stage-overlay-bg);
+  color: var(--stage-overlay-fg);
+  font: var(--font-control-sm);
+  pointer-events: none;
+}
+.stage-tag {
+  left: var(--gap-md);
+}
+.stage-hold {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.stage-unfocus {
+  position: absolute;
+  top: var(--gap-md);
+  right: var(--gap-md);
+}
+.stages:fullscreen .stage-unfocus {
+  display: none;
+}
+
+.stage-flash {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: var(--stage-flash-size);
+  height: var(--stage-flash-size);
+  border-radius: var(--radius-full);
+  background: var(--stage-overlay-bg);
+  color: var(--stage-overlay-fg);
+  font: var(--font-body-sm);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  animation: stage-flash var(--stage-flash-duration) var(--ease-out);
+}
+.stage-flash .icon {
+  width: var(--stage-flash-icon);
+  height: var(--stage-flash-icon);
+  margin: 0;
+}
+.stage-flash[data-kind="back"] {
+  left: 15%;
+}
+.stage-flash[data-kind="forward"] {
+  left: 85%;
+}
+@keyframes stage-flash {
+  from {
+    opacity: 1;
+  }
+}
+
+.stage-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: var(--gap-lg);
+  width: max-content;
+  max-width: 90%;
+  padding: var(--inset-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-scrim-media);
+  color: var(--stage-overlay-fg);
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+.stage-error p {
+  margin: 0;
+}
+
+.splitter {
+  display: none;
+}
+@media (min-width: 64rem) {
+  .stages {
+    height: var(--stage-vh);
+  }
+  .stages:fullscreen {
+    height: 100%;
+  }
+  .splitter {
+    display: grid;
+    place-items: center;
+    height: var(--splitter-height);
+    margin-block: calc(var(--gap-md) * -1);
+    cursor: ns-resize;
+    touch-action: none;
+  }
+  .splitter::before {
+    content: "";
+    width: var(--splitter-grip-width);
+    height: var(--splitter-grip-height);
+    border-radius: var(--radius-pill);
+    background: var(--color-border-strong);
+  }
+  .splitter:hover::before {
+    background: var(--color-accent);
+  }
+}

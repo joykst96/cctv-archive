@@ -1,0 +1,104 @@
+.source,
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xl);
+}
+.source .field + .field {
+  margin-top: 0;
+}
+.source-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: var(--gap-md);
+}
+.source-row .input[type="date"] {
+  height: var(--control-height);
+  appearance: none;
+  -webkit-appearance: none; /* iPhone은 기본 모양이 높이를 무시한다 */
+}
+.source-refresh {
+  white-space: nowrap;
+}
+/* 폰에서는 한 줄에 들어가도록 아이콘만 남긴다. 이름은 aria-label이 갖는다. */
+@media (max-width: 29.999rem) {
+  .source-refresh-text {
+    display: none;
+  }
+}
+@media (min-width: 64rem) {
+  .source-row {
+    grid-template-columns: 1fr;
+  }
+  .source-date {
+    display: none;
+  }
+}
+
+.calendar {
+  display: grid;
+  gap: var(--gap-md);
+  width: 100%;
+}
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.calendar-title {
+  font: var(--font-overline);
+}
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--gap-2xs);
+}
+.calendar-weekday {
+  color: var(--color-fg-muted);
+  font: var(--font-caption);
+  text-align: center;
+}
+.calendar-day {
+  height: var(--calendar-day-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--calendar-recorded-bg);
+  color: var(--color-fg);
+  font: var(--font-body-sm);
+  cursor: pointer;
+}
+.calendar-day:hover {
+  background: var(--calendar-recorded-bg-hover);
+}
+.calendar-day:disabled {
+  background: none;
+  color: var(--color-fg-disabled);
+  cursor: default;
+}
+.calendar-day[aria-pressed="true"] {
+  background: var(--color-accent-solid);
+  color: var(--color-on-accent);
+  font: var(--font-control-sm);
+}
+
+.settings {
+  gap: var(--gap-lg);
+}
+.settings-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-md);
+}
+.settings-hold {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: var(--gap-md);
+}
+.settings-note {
+  margin: 0;
+  color: var(--color-fg-muted);
+  font: var(--font-body-sm);
+}

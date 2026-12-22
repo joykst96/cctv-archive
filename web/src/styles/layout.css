@@ -1,0 +1,86 @@
+/* 모바일 우선. 좁으면 고르기 → 영상 → 설정을 쌓고, 넓으면 영상 왼쪽 / 나머지 오른쪽. */
+[hidden] {
+  display: none !important;
+}
+body {
+  padding: var(--inset-md);
+  padding-bottom: max(var(--inset-md), env(safe-area-inset-bottom));
+}
+#root {
+  display: grid;
+  gap: var(--gap-lg);
+}
+.icon {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  /* 글자 버튼과 높이가 같도록 위아래 여백으로 넘쳐 들어간다. */
+  margin-block: var(--icon-bleed);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  padding-bottom: var(--inset-md);
+  border-bottom: var(--border-width-thin) solid var(--color-border);
+}
+.topbar-title {
+  margin: 0;
+  font: var(--font-heading);
+}
+.topbar-now {
+  flex: 1;
+  overflow: hidden;
+  color: var(--color-fg-muted);
+  font: var(--font-body-sm);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-sidebar {
+  display: none;
+}
+
+.viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-xl);
+}
+.playback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-lg);
+}
+.wide-only {
+  display: none;
+}
+
+@media (min-width: 45rem) {
+  body {
+    padding: var(--inset-xl);
+  }
+}
+@media (min-width: 64rem) {
+  .topbar-sidebar {
+    display: inline-flex;
+  }
+  .viewer {
+    grid-template-columns: minmax(0, 1fr) var(--sidebar-width);
+    grid-template-rows: auto 1fr;
+    column-gap: var(--gap-2xl);
+  }
+  .playback {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+  }
+  .viewer[data-sidebar="off"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .viewer[data-sidebar="off"] > :not(.playback) {
+    display: none;
+  }
+  .wide-only {
+    display: flex;
+  }
+}

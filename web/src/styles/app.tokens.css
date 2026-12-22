@@ -1,0 +1,54 @@
+/* 이 앱에만 있는 결정(3층). 고유 치수는 여기에만 적는다. 다른 앱 CSS는 이름만 쓴다. */
+:root {
+  /* 영상 위는 테마와 무관하게 어둡다. 원본의 --color-scrim-media는 92%라 영상을 가린다. */
+  --stage-bg: var(--color-scrim-media);
+  --stage-overlay-bg: color-mix(in srgb, var(--color-scrim-media) var(--alpha-scrim), transparent);
+  --stage-overlay-fg: var(--color-on-media);
+  --stage-radius: var(--radius-lg);
+  --stage-gap: var(--gap-md);
+  --stage-native-controls: 3.5rem; /* 브라우저 재생 막대 자리. 손짓 막이 덮지 않는다 */
+  --stage-flash-size: 5rem;
+  --stage-flash-icon: 2.25rem;
+  --stage-flash-duration: calc(var(--duration-slow) * 2);
+
+  --splitter-height: var(--space-4);
+  --splitter-grip-width: 3rem;
+  --splitter-grip-height: var(--space-1);
+
+  --timeline-height: 2.75rem; /* 손가락으로 누르는 크기 */
+  --timeline-bg: var(--color-bg-sunken);
+  --timeline-recorded: var(--color-success-border);
+  --timeline-stall: var(--color-danger-solid);
+  --timeline-restart: var(--color-warning-solid);
+  --timeline-cursor: var(--color-accent);
+  --timeline-cursor-width: var(--border-width-thick);
+  --timeline-gap-min: 3px; /* 24시간을 360px에 펴면 20초 공백은 0.1px다 */
+  --timeline-ruler-height: var(--space-5);
+
+  --calendar-recorded-bg: var(--color-success-subtle);
+  --calendar-recorded-bg-hover: var(--color-success-subtle-hover);
+  --calendar-day-height: 2.25rem;
+
+  --icon-size: var(--font-size-lg);
+  --icon-bleed: calc((var(--font-size-sm) - var(--icon-size)) / 2);
+  --sidebar-width: 21rem;
+  --login-width: 22rem;
+
+  /* 화면 코드가 재서 넣는 값의 처음 값(Stages.tsx, Timeline.tsx). */
+  --stage-vh: 58vh;
+  --video-width: 100%;
+  --video-height: auto;
+  --tape-left: 0%;
+  --tape-width: 100%;
+  --cursor: 0%;
+}
+
+/* 손가락으로 누르는 기기에서는 컨트롤을 44px 안팎으로 키운다. */
+@media (pointer: coarse) {
+  :root {
+    --control-padding-y: var(--space-3_5);
+    --button-sm-padding-y: var(--space-3);
+    --chip-padding-y: var(--space-3_5);
+    --chip-padding-x: var(--space-4);
+  }
+}

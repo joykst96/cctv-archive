@@ -1,0 +1,170 @@
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-md) var(--gap-lg);
+}
+.transport-clock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--gap-md);
+}
+.transport-date {
+  color: var(--color-fg-muted);
+  font: var(--font-body-sm);
+}
+.transport-time {
+  font: var(--font-title);
+  font-variant-numeric: tabular-nums;
+}
+.transport-rates {
+  margin-left: auto;
+}
+
+/* --tape-left, --tape-width, --cursor는 Timeline.tsx가 넣는다. */
+.timeline {
+  position: relative;
+}
+.timeline-track,
+.timeline-ruler {
+  position: relative;
+  overflow: hidden;
+}
+.timeline-track {
+  height: var(--timeline-height);
+  border: var(--border-width-thin) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--timeline-bg);
+  cursor: crosshair;
+  touch-action: none; /* 끌기와 핀치를 직접 처리한다 */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.timeline-tape {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tape-left);
+  width: var(--tape-width);
+}
+/* 카메라마다 공백이 다르다. 한 줄로 합치면 한쪽만 놓친 구간이 둘 다 없는 구간으로 읽힌다. */
+.timeline-lanes {
+  display: flex;
+  flex-direction: column;
+}
+.lane {
+  position: relative;
+  flex: 1;
+}
+.lane + .lane {
+  border-top: var(--border-width-thin) solid var(--color-border-strong);
+}
+.lane-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.lane-bar[data-kind="recorded"],
+.legend-swatch[data-kind="recorded"] {
+  background: var(--timeline-recorded);
+}
+.lane-bar[data-kind="stall"],
+.lane-bar[data-kind="restart"] {
+  min-width: var(--timeline-gap-min);
+}
+.lane-bar[data-kind="stall"],
+.legend-swatch[data-kind="stall"] {
+  background: var(--timeline-stall);
+}
+.lane-bar[data-kind="restart"],
+.legend-swatch[data-kind="restart"] {
+  background: var(--timeline-restart);
+}
+.timeline-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--cursor);
+  width: var(--timeline-cursor-width);
+  margin-left: calc(var(--timeline-cursor-width) / -2);
+  background: var(--timeline-cursor);
+  box-shadow: 0 0 0 var(--border-width-thin) var(--color-bg);
+}
+.timeline-bubble {
+  position: absolute;
+  bottom: calc(100% + var(--gap-xs));
+  left: var(--cursor);
+  z-index: var(--z-raised);
+  padding: var(--inset-xs) var(--inset-sm);
+  border: var(--border-width-thin) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  font: var(--font-control);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.timeline-ruler {
+  height: var(--timeline-ruler-height);
+}
+.timeline-tick {
+  position: absolute;
+  bottom: 0;
+  color: var(--color-fg-muted);
+  font: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+/* 하루의 양 끝 글자가 반쯤 잘리지 않게 안쪽으로 붙인다. */
+.timeline-tick[style="left: 0%;"] {
+  transform: none;
+}
+.timeline-tick[style="left: 100%;"] {
+  transform: translateX(-100%);
+}
+
+.timeline-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md) var(--gap-xl);
+  margin-top: var(--gap-md);
+}
+.timeline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-lg);
+  color: var(--color-fg-muted);
+  font: var(--font-body-sm);
+}
+.timeline-range {
+  font-variant-numeric: tabular-nums;
+}
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.legend-swatch {
+  width: var(--gap-lg);
+  height: var(--gap-lg);
+  border-radius: var(--radius-xs);
+}
+
+/* 좁은 화면: 선택지가 폭을 나눠 갖는다. */
+@media (max-width: 44.999rem) {
+  .transport-rates,
+  .timeline-presets {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .transport-rates .chip,
+  .timeline-presets .chip {
+    flex: 1;
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
