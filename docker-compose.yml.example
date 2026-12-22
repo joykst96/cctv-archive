@@ -65,7 +65,7 @@ x-recorder: &recorder
 x-archive: &archive
   image: cctv-archive-server:0.2.0
   build:
-    context: .                        # server/src가 ../design-token 을 include_str! 하므로 컨텍스트는 루트
+    context: .                        # 화면(web/)과 서버(server/)를 함께 빌드하므로 컨텍스트는 루트
     dockerfile: server/Dockerfile
   restart: unless-stopped
   logging: *logging
