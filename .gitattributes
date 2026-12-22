@@ -2,5 +2,4 @@
 # 바이너리에 박는 자산과 기준 출력의 바이트가 달라진다.
 * text=auto eol=lf
 *.bin binary
-server/assets/** -text
 server/tests/golden/** -text

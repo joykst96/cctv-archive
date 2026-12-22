@@ -61,7 +61,8 @@ pub fn build(opts: &HlsOptions, cam: &CamId, day: &Day, recording: &DayRecording
         .map(|g| format!(r#"{{"from":{:.3},"to":{:.3},"kind":"{}"}}"#, g.from, g.to, g.kind))
         .collect();
     format!(
-        r#"{{"cam":"{cam}","date":"{day}","first":{:.3},"last":{:.3},"gaps":[{}]}}"#,
+        r#"{{"cam":"{cam}","date":"{day}","utc_offset":{},"first":{:.3},"last":{:.3},"gaps":[{}]}}"#,
+        opts.utc_offset_seconds(),
         first,
         last,
         items.join(",")

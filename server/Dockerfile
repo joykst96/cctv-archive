@@ -1,8 +1,16 @@
-# 빌드 컨텍스트는 **프로젝트 루트**다. server/src/http/assets.rs 가
-# `include_str!("../../design-token/tokens.css")` 로 바깥을 참조하기 때문.
+# 빌드 컨텍스트는 **프로젝트 루트**다. 서버가 `web/`을 빌드한 결과를 바이너리에 박는다.
 #   docker build -f server/Dockerfile .
 #
 # :latest 금지 — 무인 환경의 조용한 드리프트를 막는다 (alexxit/go2rtc:1.9.9 와 같은 이유).
+FROM node:22.23-slim AS web
+
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm test && npm run build
+
+
 FROM rust:1.97-slim AS builder
 
 # 알림 테스트가 진짜 curl로 요청을 보낸다.
@@ -16,8 +24,7 @@ RUN mkdir -p server/src && echo 'fn main() {}' > server/src/main.rs \
  && cd server && cargo build --release --locked && rm -rf src target/release/archive-server*
 
 COPY server/build.rs ./server/
-COPY design-token/ ./design-token/
-COPY server/assets/ ./server/assets/
+COPY --from=web /web/dist/ ./web/dist/
 COPY server/tests/ ./server/tests/
 COPY server/src/ ./server/src/
 

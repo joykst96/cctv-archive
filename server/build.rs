@@ -15,7 +15,12 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) {
 
 fn main() {
     let mut files = Vec::new();
-    for root in ["src", "assets", "../design-token", "Cargo.lock"] {
+    // 없으면 include_str!가 파일마다 따로 실패한다. 무엇을 해야 하는지 한 번만 말한다.
+    if !Path::new("../web/dist/index.html").is_file() {
+        println!("cargo:rerun-if-changed=../web/dist");
+        panic!("화면이 빌드되지 않았다. 먼저: cd web && npm ci && npm run build");
+    }
+    for root in ["src", "../web/dist", "Cargo.lock"] {
         println!("cargo:rerun-if-changed={root}");
         collect(Path::new(root), &mut files);
     }

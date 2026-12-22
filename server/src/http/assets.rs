@@ -1,45 +1,46 @@
-//! 바이너리에 박힌 화면과 그 자산.
+//! 바이너리에 박힌 화면. `web/`을 빌드한 결과다.
+//!
+//! CDN에서 받아오면 **보는 기기에 인터넷이 있어야** 재생된다. 인터넷이 끊긴 상태에서
+//! CCTV를 확인해야 하는 순간이 진짜로 필요한 순간이다.
 
-use axum::http::header;
-use axum::response::{Html, IntoResponse, Response};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, MethodRouter};
 
-/// 정적 에셋은 전부 바이너리에 박는다.
-///
-/// CDN에서 hls.js를 받아오면 **보는 기기에 인터넷이 있어야** 재생된다. 인터넷이 끊긴 상태에서
-/// CCTV를 확인해야 하는 순간이 진짜로 필요한 순간이다. 버전 드리프트도 막는다
-/// (`alexxit/go2rtc:1.9.9`를 박아둔 것과 같은 이유).
-/// hls.js 1.6.15, sha256 413a83e2bb0c77ed0bf0be105d539d17ef45dfd984a0b13ecd3b14a901383938
-const HLS_JS: &str = include_str!("../../assets/hls.min.js");
+const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 
-/// 디자인 토큰은 `design-token/`이 유일한 출처다. 복사본을 만들지 않는다.
-const TOKENS_CSS: &str = include_str!("../../../design-token/tokens.css");
-const COMPONENTS_CSS: &str = include_str!("../../../design-token/components.css");
-
-pub async fn player_page() -> Html<&'static str> {
-    Html(include_str!("../index.html"))
+macro_rules! built {
+    ($file:literal) => {
+        include_str!(concat!("../../../web/dist/", $file))
+    };
 }
 
-pub async fn hls_js() -> Response {
-    asset("text/javascript; charset=utf-8", HLS_JS)
+/// 로그인 없이 열리는 것은 여기가 아니라 `auth::OPEN`이 정한다.
+const FILES: [(&str, &str, &str); 6] = [
+    ("/", HTML, built!("index.html")),
+    ("/viewer.js", JS, built!("viewer.js")),
+    ("/viewer.css", CSS, built!("viewer.css")),
+    ("/hls.worker.js", JS, built!("hls.worker.js")),
+    ("/login.css", CSS, built!("login.css")),
+    ("/theme.js", JS, built!("theme.js")),
+];
+
+/// 브라우저가 매번 "바뀌었나"를 묻게 한다. 새 버전을 올리면 새로고침 한 번에 전부 바뀐다.
+/// 시간으로 캐시하면 새 화면과 옛 스크립트가 섞이는 때가 생긴다.
+const ETAG: &str = concat!("\"", env!("SOURCE_ID"), "\"");
+
+pub fn routes() -> impl Iterator<Item = (&'static str, MethodRouter<std::sync::Arc<super::AppState>>)> {
+    FILES.into_iter().map(|(path, mime, body)| (path, get(move |headers: HeaderMap| async move { file(&headers, mime, body) })))
 }
 
-pub async fn tokens_css() -> Response {
-    asset("text/css; charset=utf-8", TOKENS_CSS)
-}
-
-pub async fn components_css() -> Response {
-    asset("text/css; charset=utf-8", COMPONENTS_CSS)
-}
-
-/// 에셋은 빌드에 박혀 있으므로 내용이 바뀌면 바이너리도 바뀐다.
-/// 그래도 무인 운영이라 짧게만 캐시한다 — 새 빌드를 올린 뒤 강제 새로고침을 시키고 싶지 않다.
-fn asset(mime: &'static str, body: &'static str) -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        body,
-    )
-        .into_response()
+fn file(headers: &HeaderMap, mime: &'static str, body: &'static str) -> Response {
+    let cache = [(header::ETAG, ETAG), (header::CACHE_CONTROL, "private, no-cache")];
+    // 앞단(CDN)이 압축하면서 약한 태그(W/)로 바꿔 돌려준다.
+    let known = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok());
+    if known.is_some_and(|v| v.split(',').any(|t| t.trim().trim_start_matches("W/") == ETAG)) {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    (cache, [(header::CONTENT_TYPE, mime)], body).into_response()
 }

@@ -36,7 +36,9 @@ pub use password::hash as hash_password;
 const COOKIE: &str = "cctv_session";
 
 /// 로그인 없이 열린 경로. **정확히 같을 때만** 통과한다. 접두사로 비교하지 않는다.
-const OPEN: [&str; 4] = ["/login", "/tokens.css", "/components.css", "/healthz"];
+///
+/// 스타일과 스크립트는 로그인 화면이 쓰는 것만. 뷰어의 것(`/viewer.js` 등)은 넣지 않는다.
+const OPEN: [&str; 4] = ["/login", "/login.css", "/theme.js", "/healthz"];
 
 /// 틀렸을 때 응답을 늦추는 시간. 맞는 비밀번호는 늦추지 않는다.
 const FAIL_DELAY: Duration = Duration::from_secs(1);
@@ -108,6 +110,11 @@ pub fn routes(auth: Arc<Auth>) -> Router {
 pub async fn require_login(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Response {
     if OPEN.contains(&req.uri().path()) || auth.logged_in(req.headers()) {
         return next.run(req).await;
+    }
+    // 화면이 데이터를 요청한 것이면 401. 로그인 화면으로 보내면 그 HTML을 영상이나 JSON으로 읽는다.
+    let accept = req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if !accept.contains("text/html") {
+        return StatusCode::UNAUTHORIZED.into_response();
     }
     // 로그인 뒤에는 GET으로 돌아온다. POST로만 되는 주소를 기억하면 405를 보게 된다.
     let wanted = match *req.method() {

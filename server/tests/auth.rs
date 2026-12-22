@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 const DAY: &str = "20260710";
 const SEG: &str = "seg_20260710_120000.ts";
+/// 주소창으로 연 것처럼.
+const BROWSER: (&str, &str) = ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
 
 fn auth(env: &[(&str, &str)]) -> (Site, Server) {
     let site = Site::new();
@@ -34,7 +36,7 @@ fn session_lifecycle() {
     assert_eq!(out.status, 303);
     assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
     // 브라우저 쿠키만 지우는 게 아니라 서버에서도 끝나야 한다.
-    assert_eq!(status(&server, &c), 303, "로그아웃한 토큰이 아직 통한다");
+    assert_eq!(status(&server, &c), 401, "로그아웃한 토큰이 아직 통한다");
 }
 
 /// 로그인 전에는 있는 주소와 없는 주소를 구별할 수도 없어야 한다.
@@ -43,19 +45,49 @@ fn everything_else_is_closed_by_default() {
     let (_site, server) = auth(&[]);
     let segment = format!("/cam1/{DAY}/{SEG}");
     for path in [
-        "/", "/health", "/cameras.json", "/hls.min.js", "/logout", "/verify", "/no/such/path", &segment,
+        "/", "/health", "/cameras.json", "/viewer.js", "/viewer.css", "/hls.worker.js", "/index.html", "/logout", "/verify", "/no/such/path", &segment,
         "/login/", "/login/x", "/loginx", "/LOGIN", "/login/../cameras.json", "/login%2f..%2fcameras.json",
-        "//login", "/./login", "/%6cogin", "/healthz/", "/healthz/../health", "/tokens.css/../cameras.json",
+        "//login", "/./login", "/%6cogin", "/healthz/", "/healthz/../health", "/login.css/../cameras.json",
     ] {
         for method in ["GET", "HEAD", "POST", "PUT", "OPTIONS"] {
-            let r = server.send(method, path, &[], b"").unwrap();
-            assert_eq!(r.status, 303, "{method} {path}");
-            assert!(r.header("location").unwrap().starts_with("/login?next="), "{method} {path}");
-            assert!(r.body.is_empty(), "{method} {path}");
+            // 주소창이면 로그인 화면으로 보내고, 화면이 부른 데이터면 401로 알린다.
+            let page = server.send(method, path, &[BROWSER], b"").unwrap();
+            assert_eq!(page.status, 303, "{method} {path}");
+            assert!(page.header("location").unwrap().starts_with("/login?next="), "{method} {path}");
+            assert!(page.body.is_empty(), "{method} {path}");
+            let data = server.send(method, path, &[("Accept", "*/*")], b"").unwrap();
+            assert_eq!((data.status, data.body.len()), (401, 0), "{method} {path}");
         }
     }
-    for path in ["/login", "/tokens.css", "/components.css"] {
+    for path in ["/login", "/login.css", "/theme.js"] {
         assert_eq!(server.get(path).status, 200, "{path}");
+    }
+}
+
+/// 화면이 부르는 파일이 하나라도 빠지면 빈 화면이 된다. 로그인 화면은 로그인 전에 다 떠야 한다.
+#[test]
+fn pages_can_load_everything_they_ask_for() {
+    let (_site, server) = auth(&[]);
+    let cookie = server.login(PASSWORD, "/").cookie();
+    let signed_in = [("Cookie", cookie.as_str())];
+    for (page, headers) in [("/login", &[][..]), ("/", &signed_in[..])] {
+        let html = server.get_with(page, headers).text();
+        let files: Vec<&str> = html
+            .split(['"', '\''])
+            .filter(|s| s.starts_with('/') && (s.ends_with(".js") || s.ends_with(".css")))
+            .collect();
+        assert!(files.len() >= 2, "{page}: {files:?}");
+        for file in files {
+            let r = server.get_with(file, headers);
+            assert_eq!(r.status, 200, "{page}가 부른 {file}");
+            // 같은 빌드면 다시 보내지 않는다. 앞단이 압축하면 태그 앞에 W/가 붙는다.
+            let tag = format!("W/{}", r.header("etag").unwrap());
+            let again = server.get_with(file, &[headers, &[("If-None-Match", &tag)]].concat());
+            assert_eq!((again.status, again.body.len()), (304, 0), "{file}");
+        }
+        let csp = server.get_with(page, headers).header("content-security-policy").unwrap().to_string();
+        assert!(!csp.contains("unsafe"), "{csp}");
+        assert!(!html.contains("<style") && !html.contains(" style="), "{page}: 인라인 스타일은 CSP가 막는다");
     }
 }
 
@@ -63,10 +95,10 @@ fn everything_else_is_closed_by_default() {
 fn remembers_where_you_were_going() {
     let (_site, server) = auth(&[]);
     let to = |r: &Response| r.header("location").unwrap().to_string();
-    assert_eq!(to(&server.get("/?cam=cam1&at=3")), "/login?next=%2F%3Fcam%3Dcam1%26at%3D3");
-    assert_eq!(to(&server.get("//evil.example/x")), "/login?next=%2F");
+    assert_eq!(to(&server.get_with("/?cam=cam1&at=3", &[BROWSER])), "/login?next=%2F%3Fcam%3Dcam1%26at%3D3");
+    assert_eq!(to(&server.get_with("//evil.example/x", &[BROWSER])), "/login?next=%2F");
     // 로그인 뒤에는 GET으로 돌아오므로 POST 전용 주소는 기억하지 않는다.
-    assert_eq!(to(&server.post("/logout", &[], b"")), "/login?next=%2F");
+    assert_eq!(to(&server.post("/logout", &[BROWSER], b"")), "/login?next=%2F");
 }
 
 #[test]
@@ -82,7 +114,9 @@ fn every_response_carries_security_headers_and_is_not_stored() {
             assert_eq!(r.header("x-frame-options"), Some("DENY"), "{path}");
             assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{path}");
             assert!(r.header("content-security-policy").unwrap().contains("default-src 'self'"), "{path}");
-            assert_eq!(r.header("cache-control"), Some("private, no-store"), "{path} {}", r.status);
+            // 화면 파일에는 녹화 정보가 없다. 저장은 하되 매번 바뀌었는지 묻는다.
+            let expected = if path == "/" && r.status == 200 { "private, no-cache" } else { "private, no-store" };
+            assert_eq!(r.header("cache-control"), Some(expected), "{path} {}", r.status);
         }
     }
 }
@@ -111,7 +145,7 @@ fn forged_sessions_are_refused() {
     for forged in ["", "cctv_session=", "cctv_session", &zeros, &real[..real.len() - 1], &upper] {
         // 토큰이 전부 숫자면 대문자로 바꿔도 같다.
         if forged != real {
-            assert_eq!(status(&server, forged), 303, "{forged}");
+            assert_eq!(status(&server, forged), 401, "{forged}");
         }
     }
     // 앞단이 붙이는 헤더를 흉내 내도 통과하지 못한다.
@@ -119,7 +153,7 @@ fn forged_sessions_are_refused() {
         ("X-Forwarded-User", "admin"), ("Remote-User", "admin"), ("X-Forwarded-Uri", "/login"),
         ("X-Original-URL", "/login"), ("X-Rewrite-URL", "/login"),
     ];
-    assert_eq!(server.get_with("/cameras.json", &spoof).status, 303);
+    assert_eq!(server.get_with("/cameras.json", &spoof).status, 401);
 }
 
 /// 다시 띄워도 로그인은 이어지고, 비밀번호를 바꾸면 전부 끊긴다.
@@ -132,7 +166,7 @@ fn sessions_survive_restart_but_not_a_password_change() {
     assert_eq!(status(&server, &c), 200);
     drop(server);
     put(site.root().join("secrets/auth_hash"), &hash_password(&site, "another long password").stdout);
-    assert_eq!(status(&Server::start(&site, &[]), &c), 303);
+    assert_eq!(status(&Server::start(&site, &[]), &c), 401);
 }
 
 #[test]

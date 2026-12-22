@@ -34,6 +34,13 @@ impl HlsOptions {
     pub fn gap_min_seconds(&self) -> f64 {
         self.gop_seconds + 1.0
     }
+
+    /// [`HlsOptions::tz_offset`]을 초로. 형식은 설정을 읽을 때 확인했다.
+    pub fn utc_offset_seconds(&self) -> i32 {
+        let (sign, hhmm) = self.tz_offset.split_at(1);
+        let seconds = hhmm.split(':').zip([3600, 60]).filter_map(|(n, unit)| Some(n.parse::<i32>().ok()? * unit)).sum::<i32>();
+        if sign == "-" { -seconds } else { seconds }
+    }
 }
 
 /// 읽을 수 있는 조각 하나. `keyframes`는 비어 있지 않다([`index::update`]가 보장한다).

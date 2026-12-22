@@ -13,17 +13,16 @@ use crate::auth::Auth;
 
 /// 여러 겹의 방어. XSS는 코드에서 이스케이프로 막지만 CSP가 두 번째 그물이다.
 ///
-/// hls.js는 MSE로 재생하며 `blob:` URL과 Web Worker를 쓴다. media-src와 worker-src에
-/// `blob:`이 없으면 재생이 깨진다. 뷰어의 인라인 스크립트 때문에 'unsafe-inline'이 필요하다.
+/// 스크립트와 스타일은 전부 파일이라 인라인은 하나도 허용하지 않는다.
+/// hls.js가 영상을 `blob:` 주소로 넘기므로 media-src에는 `blob:`이 있어야 한다. 없으면 재생이 안 된다.
 const SECURITY: [(HeaderName, &str); 4] = [
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     (header::X_FRAME_OPTIONS, "DENY"),
     (header::REFERRER_POLICY, "no-referrer"),
     (
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; \
-         style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; \
-         connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; \
+         form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     ),
 ];
 

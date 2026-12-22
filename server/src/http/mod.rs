@@ -29,14 +29,11 @@ struct AppState {
 }
 
 pub fn router(config: Arc<Config>, auth: Arc<Auth>, started: u64) -> Router {
-    Router::new()
-        .route("/", get(assets::player_page))
+    assets::routes()
+        .fold(Router::new(), |router, (path, file)| router.route(path, file))
         .route("/cameras.json", get(cameras))
         .route("/health", get(health))
         .route("/healthz", get(healthz))
-        .route("/hls.min.js", get(assets::hls_js))
-        .route("/tokens.css", get(assets::tokens_css))
-        .route("/components.css", get(assets::components_css))
         .route("/{cam}/{date}/index.m3u8", get(day::playlist))
         .route("/{cam}/{date}/timeline.json", get(day::timeline))
         .route("/{cam}/{date}/{segment}", get(segment::segment))

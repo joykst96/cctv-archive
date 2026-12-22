@@ -136,21 +136,41 @@ DB는 없다. 파일시스템이 유일한 상태다. "아카이브에 같은 �
 카메라 이름, 날짜, 조각 이름은 `library`의 `CamId`, `Day`, `SegmentName`으로 다룬다.
 검사를 통과해야만 만들어지므로 경로 조작이 끼어들 자리가 없다. 새 경로를 받을 때도 이 타입을 쓴다.
 
+화면은 React와 TypeScript다. 빌드한 결과를 서버 바이너리에 박으므로 보는 기기에 인터넷이 없어도 된다.
+
+| `web/src/` | 맡은 일 |
+|---|---|
+| `core/` | 시각, 타임라인, 동기화, 제스처 계산. 화면도 네트워크도 모른다. 테스트는 여기에 몰려 있다 |
+| `player/` | `<video>`와 hls.js |
+| `api/` | 서버 응답. 로그인이 끝난 것(401)과 녹화가 없는 것(404)을 구분한다 |
+| `state/` | 화면 상태와 조작. 두 화면의 시각을 여기서 맞춘다 |
+| `ui/` | React 컴포넌트 |
+| `design-tokens/` | 디자인 토큰 사본. **고치지 않는다**([출처](web/src/design-tokens/SOURCE.md)) |
+| `styles/` | 앱 스타일. 이 앱만의 토큰은 `app.tokens.css` |
+
+- **재생 시각은 React 상태에 넣지 않는다.** 초마다 여러 번 바뀌어 화면 전체를 다시 그리게 된다. `viewer.onTick`으로 받아 직접 쓴다.
+- **시각은 녹화한 곳의 시간대로 계산한다.** 타임라인 응답의 `utc_offset`을 쓴다. 브라우저 시간대를 쓰면 해외에서 어긋난다.
+- **인라인 스크립트와 `<style>`은 못 쓴다.** 보안 정책(CSP)이 막는다.
+- 로그인 화면이 새 파일을 부르면 서버의 `auth::OPEN`에도 넣어야 한다. 테스트가 알려 준다.
+- `light-dark()`와 `color-mix()`는 빌드가 미리 계산한다(`web/scripts/flatten-colors.mjs`). TV의 오래된 브라우저가 모르기 때문이다.
+
 ## 개발
 
-Rust와 `date`, `curl`이 필요하다. Windows에서는 Git Bash에서 돌린다.
+Rust, Node 22, `date`, `curl`이 필요하다. Windows에서는 Git Bash에서 돌린다.
 
 ```bash
+(cd web && npm ci && npm run build)                # 서버보다 먼저. 결과가 바이너리에 박힌다
 cargo build --release --manifest-path server/Cargo.toml
 ./scripts/set-password.sh                          # 비밀번호 없이는 뜨지 않는다
 ./server/target/release/archive-server             # http://127.0.0.1:8081/
 ```
 
-화면(`index.html`)도 바이너리에 박히므로 고치면 다시 빌드해야 보인다.
+화면을 고칠 때는 서버를 띄워 둔 채 `cd web && npm run dev`로 연다. 저장하면 바로 보이고, 데이터는 8081의 서버에서 받는다.
 
 ### 테스트
 
 ```bash
+(cd web && npm test)                               # 타입, 토큰 규칙, 계산
 cargo test --manifest-path server/Cargo.toml
 
 # 로그인 없이 닿는 경로가 없는지 실제 입구로 확인

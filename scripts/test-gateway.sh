@@ -77,34 +77,36 @@ check() {
 }
 
 echo "── 로그인 전: 전부 막혀야 한다"
-for path in / /index.html /hls.min.js /cameras.json /health /verify \
+# 화면이 부른 데이터는 401, 주소창으로 연 것은 로그인 화면으로 가는 303.
+for path in / /index.html /viewer.js /viewer.css /hls.worker.js /cameras.json /health /verify \
   /cam1/20260710/index.m3u8 /cam1/20260710/timeline.json "/cam1/20260710/$SEG"; do
-  check "$path" 303 "$BASE$path"
+  check "$path" 401 "$BASE$path"
+  check "$path (주소창)" 303 -H "Accept: text/html" "$BASE$path"
 done
 
 echo "── 로그인 전: 열어 둔 경로를 발판으로 삼는 우회"
 for path in "/login/../cameras.json" "/login/..%2fcameras.json" "/login%2f..%2fcameras.json" \
-  "//cameras.json" "/./cameras.json" "/tokens.css/../cameras.json" "/tokens.css%2f..%2fcameras.json" \
+  "//cameras.json" "/./cameras.json" "/login.css/../cameras.json" "/login.css%2f..%2fcameras.json" \
   "/loginx" "/login/cameras.json" "/logout/../cam1/20260710/$SEG" "/%63ameras.json" \
   "/cam1/20260710/$SEG?x=/login" "/CAMERAS.JSON" "/healthz/../cameras.json" "/healthz%2f..%2fhealth"; do
-  check "$path" "30[1-8]|400|404|405" "$BASE$path"
+  check "$path" "401|400|404|405" "$BASE$path"
 done
 
 echo "── 로그인 전: 헤더로 속이기"
-check "X-Forwarded-Uri: /login" 303 -H "X-Forwarded-Uri: /login" "$BASE/cameras.json"
-check "X-Original-URL" 303 -H "X-Original-URL: /login" "$BASE/cameras.json"
-check "X-Rewrite-URL" "303|200" -o /dev/null -H "X-Rewrite-URL: /cameras.json" "$BASE/login"
-check "위조 쿠키" 303 -H "Cookie: cctv_session=$(printf '0%.0s' $(seq 64))" "$BASE/cameras.json"
-check "Upgrade: websocket" 303 --http1.1 -H "Connection: Upgrade" -H "Upgrade: websocket" "$BASE/cameras.json"
+check "X-Forwarded-Uri: /login" 401 -H "X-Forwarded-Uri: /login" "$BASE/cameras.json"
+check "X-Original-URL" 401 -H "X-Original-URL: /login" "$BASE/cameras.json"
+check "X-Rewrite-URL" 200 -o /dev/null -H "X-Rewrite-URL: /cameras.json" "$BASE/login"
+check "위조 쿠키" 401 -H "Cookie: cctv_session=$(printf '0%.0s' $(seq 64))" "$BASE/cameras.json"
+check "Upgrade: websocket" 401 --http1.1 -H "Connection: Upgrade" -H "Upgrade: websocket" "$BASE/cameras.json"
 for method in HEAD POST PUT DELETE OPTIONS; do
   if [ "$method" = HEAD ]; then set -- -I; else set -- -X "$method"; fi
-  check "$method 조각" 303 "$@" "$BASE/cam1/20260710/$SEG"
+  check "$method 조각" 401 "$@" "$BASE/cam1/20260710/$SEG"
 done
 
 echo "── 로그인 화면은 열려 있어야 한다"
 check /login 200 "$BASE/login"
-check /tokens.css 200 "$BASE/tokens.css"
-check /components.css 200 "$BASE/components.css"
+check /login.css 200 "$BASE/login.css"
+check /theme.js 200 "$BASE/theme.js"
 check /healthz 204 "$BASE/healthz"
 [ -s "$BODY" ] && { echo "FAIL  /healthz 가 무언가를 말한다"; fail=1; }
 
@@ -119,7 +121,7 @@ check "조각" 200 -H "Cookie: $COOKIE" "$BASE/cam1/20260710/$SEG"
 
 echo "── 로그아웃하면 다시 막힌다"
 curl -s -o /dev/null -X POST -H "Cookie: $COOKIE" "$BASE/logout"
-check /cameras.json 303 -H "Cookie: $COOKIE" "$BASE/cameras.json"
+check /cameras.json 401 -H "Cookie: $COOKIE" "$BASE/cameras.json"
 
 echo "── 보안 헤더"
 headers="$(curl -s -D - -o /dev/null "$BASE/login" | tr -d '\r' | tr '[:upper:]' '[:lower:]')"
