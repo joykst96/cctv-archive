@@ -6,7 +6,8 @@ RTSP 카메라를 무인으로 녹화하고, 브라우저에서 **시각을 짚�
 - **녹화**: 재인코딩 없이 10분 조각으로 저장합니다.
 - **조회**: 타임라인에서 녹화 공백을 보고, 원하는 시각으로 바로 이동합니다. 카메라 두 대를 나란히 볼 수 있습니다.
 - **이관**: 끝난 날짜를 아카이브 디렉터리(NAS 등)로 옮기고, 보존기간이 지난 것은 지웁니다.
-- **인증**: 모든 요청이 로그인을 거칩니다.
+- **인증**: 영상 조각 하나까지 모든 요청이 로그인을 거칩니다. 여러 번 틀리면 그 주소를 잠시 막습니다.
+- **알림**: 녹화나 이관이 멈추면 ntfy, Discord, Slack 등으로 알립니다. (선택)
 
 카메라 두 대 기준으로 하루 40~60GB쯤 씁니다.
 
@@ -18,7 +19,7 @@ RTSP 카메라를 무인으로 녹화하고, 브라우저에서 **시각을 짚�
                                                     ▼
                                                archive/{cam}/{날짜}/   과거
 
-브라우저 ─► caddy :8081 ─► 로그인 확인 ─► archive-server ─► 재생
+브라우저 ─ HTTPS ─► 리버스 프록시/터널 ─► archive-server :8081 (로그인, 재생)
 ```
 
 ## 설치
@@ -33,16 +34,19 @@ cp docker-compose.yml.example docker-compose.yml   # ★ 표시된 곳: UID, TZ,
 cp .env.example .env && chmod 600 .env             # 카메라 계정과 주소
 cp go2rtc/go2rtc.yaml.example go2rtc/go2rtc.yaml   # 카메라 RTSP 경로
 
-# 2. 이미지를 빌드하고 뷰어 비밀번호를 정합니다
+# 2. 데이터 폴더를 만듭니다. 미리 만들지 않으면 도커가 root 소유로 만들어 녹화를 쓰지 못합니다
+mkdir -p record/cam1 record/cam2 archive state
+
+# 3. 이미지를 빌드하고 뷰어 비밀번호를 정합니다
 docker compose build archive-server
 ./scripts/set-password.sh
 
-# 3. 시작합니다
+# 4. 시작합니다
 docker compose up -d
 docker compose logs -f archive-server              # 읽은 설정과 카메라 목록이 나옵니다
 ```
 
-`http://<호스트>:8081/`로 접속해 로그인하면 됩니다.
+설치한 컴퓨터에서 `http://localhost:8081/`로 접속해 로그인하면 됩니다. 다른 기기에서 보려면 아래 [다른 기기에서 접속하기](#다른-기기에서-접속하기)를 먼저 하세요.
 
 ### 카메라 맞추기
 
@@ -53,7 +57,7 @@ TP-Link Tapo C520WS로만 검증했습니다. 다른 기종은 두 가지를 확
 | RTSP 경로 | `/stream1`(2560×1440), `/stream2`(640×360) | `go2rtc.yaml` |
 | 키프레임 간격 | 2초 | `CCTV_GOP_SECONDS`. 틀리면 녹화 공백을 잘못 표시합니다 |
 
-카메라를 늘리려면 `go2rtc.yaml`에 스트림을, `docker-compose.yml`에 `recorder-cam3` 서비스를 추가합니다.
+카메라를 늘리려면 `go2rtc.yaml`에 스트림을, `docker-compose.yml`에 `recorder-cam3` 서비스를 추가하고, `record/cam3` 폴더를 만듭니다.
 뷰어는 새 카메라를 스스로 찾습니다.
 
 ## 설정
@@ -67,11 +71,20 @@ TP-Link Tapo C520WS로만 검증했습니다. 다른 기종은 두 가지를 확
 | `CCTV_RETENTION_DAYS` | 아카이브 보존일. `0`이면 지우지 않습니다 |
 | `CCTV_SESSION_HOURS` | 로그인 유지 시간. 예제는 720(30일) |
 | `CCTV_COOKIE_SECURE` | HTTPS로 접속하면 `1`, HTTP로만 접속하면 `0` |
+| `CCTV_CLIENT_IP_HEADER` | 앞단이 접속자 주소를 적어 주는 헤더 |
+| `CCTV_ARCHIVE_MARKER` | NAS로 이관할 때 켭니다. NAS가 안 붙었는데 이관하는 사고를 막습니다 |
+| `CCTV_NOTIFY_URL_FILE` | 알림을 받을 주소가 든 파일 |
 
-### 외부에서 접속하기
+### 다른 기기에서 접속하기
 
-이 스택은 평문 HTTP만 냅니다. **인터넷에 `:8081`을 그대로 열지 마세요.** 리버스 프록시나 터널로 HTTPS를 앞에 두고
-`CCTV_COOKIE_SECURE=1`로 바꿉니다. HTTP로 접속하면서 `1`로 두면 로그인이 되지 않습니다.
+기본값은 설치한 컴퓨터에서만 열립니다. 이 스택은 평문 HTTP만 내므로, 리버스 프록시나 터널로 HTTPS를 앞에 두고
+`127.0.0.1:8081`로 넘기세요. 그리고 두 가지를 바꿉니다.
+
+- `CCTV_COOKIE_SECURE`를 `"1"`로. HTTP로 접속하면서 `1`로 두면 로그인이 되지 않습니다.
+- `CCTV_CLIENT_IP_HEADER`를 앞단이 쓰는 헤더로(`X-Forwarded-For`, Cloudflare는 `CF-Connecting-IP`).
+  비워 두면 모든 접속자가 한 사람으로 보여, 남이 비밀번호를 틀린 것 때문에 내가 막힙니다.
+
+믿는 내부망에서 HTTP로 쓰려면 `docker-compose.yml`의 `ports`에서 `127.0.0.1:`을 뺍니다. 같은 망의 누구나 비밀번호를 엿볼 수 있습니다.
 
 ## 뷰어 조작
 
