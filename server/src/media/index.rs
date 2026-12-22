@@ -9,7 +9,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::ts::{scan_keyframes_from, Keyframe, SegmentError};
+use super::ts::{scan_keyframes_from, Keyframe, SegmentError};
 
 const MAGIC: &str = "#idx1";
 

@@ -170,18 +170,6 @@ fn open_checked(path: &Path) -> Result<(File, u64), SegmentError> {
     Ok((file, size))
 }
 
-/// 조각의 첫 PCR. 실측 190/190 조각에서 파일 시작 564바이트(패킷 #3)에 있다.
-///
-/// 조각의 EXTINF는 이 값들의 차이로 구한다 — `first_pcr(다음) - first_pcr(현재)`.
-/// 조각 안의 `last - first`를 쓰면 안 된다. 마지막 PCR 뒤에도 패킷이 이어져서
-/// 조각당 평균 0.04초(최대 0.55초)를 잃고, 실측 하루 -8.9초가 누적된다.
-pub fn segment_first_pcr(path: &Path) -> Result<u64, SegmentError> {
-    let (mut file, size) = open_checked(path)?;
-    let head = read_window(&mut file, 0, HEAD_WINDOW.min(size as usize))?;
-    let (first, _) = scan_pcrs(&head)?;
-    Ok(first)
-}
-
 /// 프래그먼트의 시작점. 바이트 오프셋은 키프레임이 아니라 그 앞의 PAT을 가리킨다.
 ///
 /// TS 디코더는 PAT/PMT를 봐야 어느 PID가 영상인지 안다. 키프레임 바이트부터 잘라 주면
@@ -385,16 +373,16 @@ mod tests {
     // 지점에서 잘라낸 실제 바이트다.
 
     /// 파일 오프셋 1_000_003 에서 8패킷+37B. (-1000003) % 188 == 157
-    const TAIL_UNALIGNED: &[u8] = include_bytes!("../tests/fixtures/tail_unaligned.bin");
+    const TAIL_UNALIGNED: &[u8] = include_bytes!("../../tests/fixtures/tail_unaligned.bin");
 
     /// 파일 오프셋 1_013_133 에서 8패킷+37B. 진짜 경계는 187인데
     /// 오프셋 67에도 0x47이 있고 그 다음 패킷(255)까지 0x47이라 2개를 통과한다.
-    const TAIL_DECOY: &[u8] = include_bytes!("../tests/fixtures/tail_decoy.bin");
+    const TAIL_DECOY: &[u8] = include_bytes!("../../tests/fixtures/tail_decoy.bin");
 
     /// 오프셋 1_000_003 에서 40패킷+37B. 검증 창(16패킷) **밖**인 패킷 #20의
     /// sync 바이트를 0x46으로 뒤집었다. 창 전체를 검사하면 None이 되어
     /// 조각 하나를 통째로 잃는다. NAS의 비트 부패 한 번이 그 값이면 안 된다.
-    const TAIL_CORRUPT: &[u8] = include_bytes!("../tests/fixtures/tail_corrupt_packet20.bin");
+    const TAIL_CORRUPT: &[u8] = include_bytes!("../../tests/fixtures/tail_corrupt_packet20.bin");
 
     #[test]
     fn finds_sync_in_unaligned_window() {
@@ -444,7 +432,7 @@ mod tests {
 
     /// seg_20260710_030001.ts 의 바이트 2_025_700 부터 20패킷.
     /// #0 PAT, #1 PMT, #2 키프레임(RAI+PCR). 나머지는 I-프레임 본체.
-    const KEYFRAME_WINDOW: &[u8] = include_bytes!("../tests/fixtures/keyframe_window.bin");
+    const KEYFRAME_WINDOW: &[u8] = include_bytes!("../../tests/fixtures/keyframe_window.bin");
 
     fn scan(buf: &[u8], base: u64) -> Vec<Keyframe> {
         let mut s = KeyframeScanner::default();

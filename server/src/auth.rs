@@ -22,6 +22,8 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 
+use crate::config::AuthConfig;
+
 const COOKIE: &str = "cctv_session";
 
 /// 로그인 실패 시 기본 지연. 온라인 브루트포스를 초당 1회 이하로 묶는다.
@@ -34,15 +36,6 @@ const LOCK_THRESHOLD: u32 = 3;
 /// 지연은 **실패한 응답에만** 걸린다 — 올바른 비밀번호는 즉시 통과하므로
 /// 공격자가 아무리 틀려도 정상 로그인은 느려지지 않는다.
 const LOCK_DELAY: Duration = Duration::from_secs(10);
-
-pub struct AuthConfig {
-    /// argon2 PHC 문자열. `archive-server hash-password`로 만든다.
-    pub hash: String,
-    pub bind: String,
-    pub session: Duration,
-    /// TLS 뒤에 있을 때만 켠다. **평문 HTTP에서 켜면 쿠키가 아예 안 실린다.**
-    pub cookie_secure: bool,
-}
 
 struct Sessions {
     /// 토큰 → 만료 시각. 토큰은 256비트 난수라 추측할 수 없다.

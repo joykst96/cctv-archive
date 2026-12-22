@@ -3,7 +3,39 @@
 //! 파일명은 절대 벽시계 시각의 **유일한 출처**다. PCR은 프로세스 시작부터의
 //! 상대 카운터라 epoch 정보를 담지 않는다.
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+use super::Day;
+
+/// 문법을 통과한 조각 파일명. 사전순이 곧 시간순이다.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SegmentName {
+    text: String,
+    time: SegmentTime,
+}
+
+impl SegmentName {
+    pub fn parse(name: &str) -> Option<Self> {
+        let time = parse_segment_name(name)?;
+        Some(SegmentName { text: name.to_string(), time })
+    }
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+    pub fn time(&self) -> &SegmentTime {
+        &self.time
+    }
+    /// 파일명의 날짜. **조각 내용의 날짜와 다를 수 있다** — 23:50 조각은 다음 날 1~2초를 담는다.
+    pub fn day(&self) -> Day {
+        Day::parse(&self.text[4..12]).expect("이름 문법이 숫자 8자리를 보장한다")
+    }
+}
+
+impl std::fmt::Display for SegmentName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SegmentTime {
     pub year: u16,
     pub month: u8,
@@ -21,7 +53,7 @@ fn two_digits(b: &[u8]) -> Option<u8> {
 
 /// 엄격하게 판정한다. `.tmp`, `.m3u8`, 자릿수가 다른 이름은 전부 거절한다 —
 /// 녹화 디렉터리에 우리가 만들지 않은 파일이 섞여도 조용히 삼키면 안 된다.
-pub fn parse_segment_name(name: &str) -> Option<SegmentTime> {
+fn parse_segment_name(name: &str) -> Option<SegmentTime> {
     let b = name.as_bytes();
     if b.len() != 22 || !name.starts_with("seg_") || !name.ends_with(".ts") {
         return None;
@@ -47,13 +79,18 @@ pub fn parse_segment_name(name: &str) -> Option<SegmentTime> {
 }
 
 impl SegmentTime {
+    /// 자정으로부터의 초. 파일명이 초 단위라 오차 최대 1초.
+    pub fn seconds_of_day(&self) -> f64 {
+        self.hour as f64 * 3600.0 + self.minute as f64 * 60.0 + self.second as f64
+    }
+
     /// `#EXT-X-PROGRAM-DATE-TIME` 값. RFC 8216은 ISO 8601을 요구한다.
     ///
     /// 파일명은 초 단위로 잘려 있어 실제 시작보다 최대 1초 이르다. 그래서 PDT는
     /// 하루의 첫 조각과 불연속 직후에만 박고, 나머지는 플레이어가 EXTINF로 잇게 한다.
     /// 조각마다 박으면 그 값들이 EXTINF 합계와 어긋난다.
     ///
-    /// `tz_offset`은 녹화 컨테이너의 TZ와 같아야 한다 (`Config::tz_offset`).
+    /// `tz_offset`은 녹화 컨테이너의 TZ와 같아야 한다 (`HlsOptions::tz_offset`).
     pub fn program_date_time(&self, tz_offset: &str) -> String {
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000{}",

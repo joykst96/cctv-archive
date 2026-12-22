@@ -2,29 +2,28 @@
 //! 무인 운영에서 어떤 값으로 돌고 있는지 모르면 안 된다.
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::clock;
+use crate::hls::HlsOptions;
+use crate::library::Library;
 
 pub struct Config {
-    /// `record/{cam}/seg_*.ts`가 있는 뿌리 디렉터리. 오늘 녹화가 여기 쌓인다.
-    pub record_root: PathBuf,
-    /// `archive/{cam}/{YYYYMMDD}/seg_*.ts`. 이관된 과거 날짜.
-    ///
-    /// 없어도 된다(아직 이관 전). 조회 서버는 **로컬을 먼저 보고 없으면 여기를 본다** —
-    /// 이관 도중(복사됐지만 로컬이 아직 있는 상태)에도 온전한 쪽이 이긴다.
-    pub archive_root: PathBuf,
+    pub library: Library,
+    pub hls: HlsOptions,
     pub bind: String,
-    /// `#EXT-X-PROGRAM-DATE-TIME`에 붙는 오프셋. `±HH:MM`.
-    ///
-    /// **녹화 컨테이너의 `TZ`와 반드시 같아야 한다.** 파일명은 `-strftime 1`이 만든
-    /// 로컬시각이고 epoch 정보가 없다. 여기가 틀리면 모든 PDT가 통째로 밀리는데
-    /// 재생은 멀쩡해 보인다. 서머타임이 있는 지역에서는 이 고정값이 성립하지 않는다.
-    pub tz_offset: String,
-    /// 카메라의 키프레임 간격(초). 프래그먼트 경계와 공백 판정의 기준.
-    pub gop_seconds: f64,
-    /// 프래그먼트 하나에 넣을 GOP 수. 2초 GOP × 3 = 6초 프래그먼트.
-    pub fragment_gops: usize,
     /// 아카이브 보존기간(일). `0`이면 순환삭제를 하지 않는다.
-    /// 여기서 지우는 것은 **유일본**이다. 실측 46GB/일, NAS 3.6TB → 78일까지 가능.
+    /// 여기서 지우는 것은 **유일본**이다.
     pub retention_days: u32,
+}
+
+pub struct AuthConfig {
+    /// argon2 PHC 문자열. `archive-server hash-password`로 만든다.
+    pub hash: String,
+    pub bind: String,
+    pub session: Duration,
+    /// TLS 뒤에 있을 때만 켠다. **평문 HTTP에서 켜면 쿠키가 아예 안 실린다.**
+    pub cookie_secure: bool,
 }
 
 fn env(key: &str) -> Option<String> {
@@ -45,10 +44,8 @@ fn valid_tz_offset(s: &str) -> bool {
 /// 시스템 TZ에서 오프셋을 얻는다. 컨테이너에 `TZ=Asia/Seoul`을 주면 자동으로 맞는다.
 /// `date +%z`는 `+0900`을 주므로 콜론을 끼운다.
 fn system_tz_offset() -> Option<String> {
-    let out = std::process::Command::new("date").arg("+%z").output().ok()?;
-    let raw = String::from_utf8(out.stdout).ok()?;
-    let raw = raw.trim();
-    if raw.len() != 5 {
+    let raw = clock::utc_offset()?;
+    if raw.len() != 5 || !raw.is_ascii() {
         return None;
     }
     let with_colon = format!("{}:{}", &raw[..3], &raw[3..]);
@@ -91,36 +88,59 @@ impl Config {
         }
 
         Ok(Config {
-            record_root: PathBuf::from(parse("CCTV_RECORD_DIR", "record")),
-            archive_root: PathBuf::from(parse("CCTV_ARCHIVE_DIR", "archive")),
+            library: Library {
+                record_root: PathBuf::from(parse("CCTV_RECORD_DIR", "record")),
+                archive_root: PathBuf::from(parse("CCTV_ARCHIVE_DIR", "archive")),
+            },
+            hls: HlsOptions { tz_offset, gop_seconds, fragment_gops },
             bind: parse("CCTV_BIND", "0.0.0.0:8081"),
-            tz_offset,
-            gop_seconds,
-            fragment_gops,
             retention_days,
         })
     }
 
-    /// 키프레임 간격이 이보다 벌어지면 영상이 안 들어온 것으로 본다.
-    /// GOP 하나는 정상이므로 거기에 1초 여유를 둔다.
-    /// (실측: 정상 간격의 99.3%가 GOP ±1%, 지터가 최대 GOP+0.75초)
-    pub fn gap_min_seconds(&self) -> f64 {
-        self.gop_seconds + 1.0
-    }
-
     pub fn describe(&self) -> String {
+        let (library, hls) = (&self.library, &self.hls);
         format!(
             "record={} archive={}{} bind={} tz={} gop={}초 fragment={}GOP({}초) 보존={}일",
-            self.record_root.display(),
-            self.archive_root.display(),
-            if self.archive_root.is_dir() { "" } else { "(없음)" },
+            library.record_root.display(),
+            library.archive_root.display(),
+            if library.archive_root.is_dir() { "" } else { "(없음)" },
             self.bind,
-            self.tz_offset,
-            self.gop_seconds,
-            self.fragment_gops,
-            self.gop_seconds * self.fragment_gops as f64,
+            hls.tz_offset,
+            hls.gop_seconds,
+            hls.fragment_gops,
+            hls.gop_seconds * hls.fragment_gops as f64,
             self.retention_days,
         )
+    }
+}
+
+impl AuthConfig {
+    pub fn from_env() -> Result<Self, String> {
+        // 파일이 우선이다. 환경변수는 `docker inspect`와 /proc/<pid>/environ 으로 샌다.
+        // compose는 `.env`와 `env_file`의 `$`를 변수로 해석해 argon2 해시를 뭉갠다 — 파일이면 그럴 일이 없다.
+        let hash = match std::env::var("CCTV_AUTH_HASH_FILE") {
+            Ok(path) => std::fs::read_to_string(&path)
+                .map_err(|e| format!("{path} 를 읽지 못했다: {e}"))?
+                .trim()
+                .to_string(),
+            Err(_) => std::env::var("CCTV_AUTH_HASH").map_err(|_| {
+                "CCTV_AUTH_HASH_FILE 도 CCTV_AUTH_HASH 도 없다. `scripts/set-password.sh` 실행"
+            })?,
+        };
+        if !hash.starts_with("$argon2") {
+            return Err("CCTV_AUTH_HASH가 argon2 해시가 아니다".into());
+        }
+        let hours: u64 = std::env::var("CCTV_SESSION_HOURS")
+            .unwrap_or_else(|_| "168".into())
+            .parse()
+            .map_err(|_| "CCTV_SESSION_HOURS는 정수여야 한다")?;
+        Ok(AuthConfig {
+            hash,
+            bind: std::env::var("CCTV_AUTH_BIND").unwrap_or_else(|_| "0.0.0.0:8090".into()),
+            session: Duration::from_secs(hours * 3600),
+            cookie_secure: std::env::var("CCTV_COOKIE_SECURE").as_deref() == Ok("1"),
+        })
     }
 }
 

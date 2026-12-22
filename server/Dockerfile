@@ -1,4 +1,4 @@
-# 빌드 컨텍스트는 **프로젝트 루트**다. server/src/main.rs 가
+# 빌드 컨텍스트는 **프로젝트 루트**다. server/src/http/assets.rs 가
 # `include_str!("../../design-token/tokens.css")` 로 바깥을 참조하기 때문.
 #   docker build -f server/Dockerfile .
 #
@@ -21,7 +21,7 @@ WORKDIR /build/server
 # `COPY`는 원본 mtime을 보존한다. 소스가 위 더미 빌드보다 오래됐으면 cargo는
 # "다시 빌드할 필요 없다"고 판단하고 **더미 바이너리를 그대로 남긴다.**
 # `fn main() {}`은 조용히 exit 0 하므로 컨테이너가 로그도 없이 죽는다. 실제로 겪었다.
-RUN touch src/*.rs
+RUN find src -name '*.rs' -exec touch {} +
 
 # 테스트는 실제 조각에서 뜯은 픽스처로 돈다. 이미지에 깨진 파서가 실려서는 안 된다.
 # 단, 테스트는 별도 바이너리라 통과해도 위 함정을 못 잡는다. --version으로 직접 확인한다.
