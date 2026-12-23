@@ -1,7 +1,11 @@
-# 빌드 컨텍스트는 프로젝트 루트다 (server/src가 ../../design-token 을 include_str! 한다).
+# 빌드 컨텍스트는 프로젝트 루트다 (서버가 web/을 빌드한 결과를 박는다).
 # 이 파일이 없으면 도커가 record/ 39GB를 데몬으로 보낸다.
 record/
 server/target/
+web/node_modules/
+web/dist/
+archive/
+state/
 go2rtc/
 
 # 문서와 개발 산물
@@ -9,6 +13,10 @@ go2rtc/
 .claude/
 .git/
 
-# 자격증명이 빌드 컨텍스트로 들어가면 안 된다
+# 자격증명과 서버 고유 정보가 빌드 컨텍스트로 들어가면 안 된다
+*.local
+*.local.*
+cloudflared/
+docker-compose.yml
 .env
 secrets/

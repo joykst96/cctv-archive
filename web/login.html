@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>로그인 — CCTV 아카이브</title>
+    <link rel="icon" href="data:," />
+    <script src="/theme.js" data-key="cctv-archive:theme"></script>
+    <link rel="stylesheet" href="/src/styles/login.css" />
+  </head>
+  <body>
+    <!-- 두 겹 중괄호 자리는 서버가 이스케이프해서 채운다(server/src/auth/page.rs). 스크립트 없이도 로그인된다. -->
+    <form class="login" method="post" action="/login">
+      <h1 class="login-title">CCTV 아카이브</h1>
+      <p class="login-error" role="alert">{{error}}</p>
+      <input type="hidden" name="next" value="{{next}}" />
+      <label class="field">
+        <span class="label">비밀번호</span>
+        <input class="input" type="password" name="password" autocomplete="current-password" autofocus required />
+      </label>
+      <button class="btn btn-block" type="submit">로그인</button>
+    </form>
+  </body>
+</html>

@@ -4,11 +4,12 @@
 
 name: cctv-archive
 
-# 이 스택만 쓰는 자기완결 네트워크. 다른 compose 스택과 go2rtc/서버를 공유하려면
-# `docker network create <이름>` 후 아래를 `external: true` 로 바꾸고 이름을 맞춘다.
+# 카메라 쪽과 뷰어 쪽을 나눈다. go2rtc는 물어보면 카메라 비밀번호를 그냥 내주므로,
+# 인터넷에서 오는 요청을 받는 archive-server가 go2rtc에 닿을 수 있으면 안 된다.
 networks:
-  default:
+  default:                            # go2rtc와 녹화기
     name: cctv-net
+  viewer:                             # archive-server 혼자
 
 # 도커 기본 json-file은 무제한으로 증가한다. 무인 운영이므로 상한을 건다.
 x-logging: &logging
@@ -23,7 +24,8 @@ x-logging: &logging
 # ⚠ `exec`가 없으면 PID 1이 sh가 되어 SIGTERM이 ffmpeg에 닿지 않는다 →
 #    stop_grace_period가 무의미해지고 진행 중인 조각이 잘린다.
 x-recorder: &recorder
-  image: linuxserver/ffmpeg:8.1.2   # :latest 금지 (무인 환경의 조용한 드리프트 방지)
+  # 태그는 같은 이름으로 내용이 바뀔 수 있다. 무인 환경이라 다이제스트까지 고정한다.
+  image: linuxserver/ffmpeg:8.1.2@sha256:e6b338a3a9d7ca2a33d345fa683d68767f799f2c13694542ba5bfb4f63dff585
   entrypoint: ["/bin/sh", "-c"]
   command:
     - >-
@@ -61,13 +63,19 @@ x-recorder: &recorder
 
 # 조회 서버·인덱서·이관자는 같은 이미지, 명령만 다르다.
 x-archive: &archive
-  image: cctv-archive-server:0.1.0
+  image: cctv-archive-server:0.2.0
   build:
-    context: .                        # server/src가 ../design-token 을 include_str! 하므로 컨텍스트는 루트
+    context: .                        # 화면(web/)과 서버(server/)를 함께 빌드하므로 컨텍스트는 루트
     dockerfile: server/Dockerfile
   restart: unless-stopped
   logging: *logging
   user: "1000:1000"                   # ★ 위와 동일
+  init: true                          # 종료 신호를 받게 한다. 없으면 멈출 때마다 10초씩 기다린다
+  # 뚫리더라도 할 수 있는 일을 줄인다. 쓸 수 있는 곳은 아래 volumes뿐이다.
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 2                             # 녹화기 몫을 남긴다
   environment:
     TZ: Etc/UTC                       # ★ 녹화·조회의 시간대. 파일명(-strftime)과 PDT 오프셋이 이걸 따른다.
     CCTV_RECORD_DIR: /record          #    빠뜨리면 시각이 통째로 밀린다. 예: Asia/Seoul
@@ -82,7 +90,7 @@ x-archive: &archive
 
 services:
   go2rtc:
-    image: alexxit/go2rtc:1.9.9     # :latest 금지
+    image: alexxit/go2rtc:1.9.9@sha256:7d31dcb73633310e80497c431f4534c81ed55ec0708db3262bc56918e654bba5
     container_name: go2rtc
     restart: unless-stopped
     logging: *logging
@@ -111,18 +119,47 @@ services:
       TZ: Etc/UTC                   # ★
       CAM: cam2
 
-  # 호스트 포트가 없다. Caddy만이 유일한 입구다.
-  # 포트를 열면 로그인을 우회해 /cam1/{date}/seg_*.ts 를 직접 받아갈 수 있다.
+  # 뷰어. 로그인부터 영상까지 전부 여기서 나간다.
   archive-server:
     <<: *archive
     container_name: cctv-archive-server
+    networks: [viewer]
+    # ★ 기본은 이 컴퓨터에서만 열린다. 앞에 HTTPS(리버스 프록시나 터널)를 두고 여기로 넘긴다.
+    #    도커가 연 포트는 ufw 같은 방화벽을 지나치므로, 127.0.0.1을 빼면 바로 네트워크에 드러난다.
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./record:/record              # .idx 사이드카를 써야 하므로 :ro 불가
+      - ./archive:/archive            # ★ 위 x-archive의 volumes와 같게
+      - ./state:/state                # 로그인 세션과 차단 기록
+      - /etc/localtime:/etc/localtime:ro
+    secrets:
+      - auth_hash
+      # - notify_url                  # 알림을 쓰려면 여기와 맨 아래 secrets의 주석을 푼다
+    environment:
+      TZ: Etc/UTC                     # ★
+      CCTV_RECORD_DIR: /record
+      CCTV_ARCHIVE_DIR: /archive
+      CCTV_STATE_DIR: /state
+      CCTV_BIND: 0.0.0.0:8081         # 컨테이너 안에서의 주소. 밖으로 여는 것은 위의 ports다
+      CCTV_AUTH_HASH_FILE: /run/secrets/auth_hash
+      CCTV_SESSION_HOURS: "720"       # 30일. 쓰는 동안 연장되지 않는다
+      # ★ 앞단이 HTTPS면 "1". 평문 HTTP로만 접근하면 "0"(안 그러면 쿠키가 안 실려 로그인 불가).
+      CCTV_COOKIE_SECURE: "0"
+      # ★ 앞단이 접속자 주소를 적어 주는 헤더. 예: X-Forwarded-For, CF-Connecting-IP
+      #    앞단이 있는데 비워 두면 모두 같은 사람으로 보여, 남이 틀린 것 때문에 내가 막힌다.
+      #    앞단이 없는데 적으면 누구나 주소를 속여 로그인 제한을 피한다.
+      # CCTV_CLIENT_IP_HEADER: X-Forwarded-For
+      CCTV_STALL_MINUTES: "5"         # 이만큼 새 영상이 없으면 알린다. 0이면 끈다
+      # CCTV_NOTIFY_URL_FILE: /run/secrets/notify_url
+      # CCTV_NOTIFY_JSON_KEY: content # Discord는 content, Slack은 text, ntfy는 비워 둔다
 
   # 인덱스 없는 날의 첫 요청은 조각 전체를 훑는다(카메라당 수십 초). 미리 만들어 두면 밀리초.
   # 조각은 불변이라 두 번째부터는 사이드카를 읽고 지나간다. 사이드카 쓰기는 원자적이라 서버와 겹쳐도 안전.
   archive-indexer:
     <<: *archive
     container_name: cctv-archive-indexer
-    ports: []
+    network_mode: none
     healthcheck:
       disable: true                   # 이미지의 헬스체크는 HTTP를 찌른다. 여기엔 서버가 없다.
     entrypoint: ["/bin/sh", "-c"]
@@ -139,14 +176,19 @@ services:
   archive-flusher:
     <<: *archive
     container_name: cctv-archive-flusher
-    ports: []
-    healthcheck:
-      disable: true
+    network_mode: none
+    healthcheck:                      # 실패한 이관도 기록을 남긴다. 기록이 오래됐으면 멈춘 것이다
+      test: ["CMD-SHELL", "test -n \"$$(find /record/.flush-status.json -mmin -180)\""]
+      interval: 5m
+      start_period: 3h
     environment:
       TZ: Etc/UTC                     # ★
       CCTV_RECORD_DIR: /record
       CCTV_ARCHIVE_DIR: /archive
       CCTV_RETENTION_DAYS: "60"       # ★ 아카이브 보존일. 0이면 순환삭제 안 함. 1은 거부(어제 것이 곧장 삭제)
+      # ★ NAS로 이관한다면 켠다. 아카이브 폴더에 이 이름의 빈 파일을 만들어 두면,
+      #    NAS가 안 붙었을 때 빈 폴더에 옮기고 원본을 지우는 사고를 막는다.
+      # CCTV_ARCHIVE_MARKER: .cctv-archive
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -155,58 +197,8 @@ services:
           sleep 3600
         done
 
-  # 유일한 입구. 모든 요청을 auth에 물어본 뒤 archive-server로 넘긴다.
-  caddy:
-    image: caddy:2.10-alpine        # :latest 금지
-    container_name: cctv-caddy
-    restart: unless-stopped
-    logging: *logging
-    depends_on:
-      - auth
-      - archive-server
-    ports:
-      - "8081:8081"                 # ★ 뷰어 진입 포트. 앞에 TLS를 두려면 이 포트로 프록시한다(README)
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    environment:
-      TZ: Etc/UTC                   # ★
-
-  # 인증 서비스. archive-server와 같은 이미지, 서브커맨드만 다르다. 녹화 볼륨 불필요.
-  auth:
-    image: cctv-archive-server:0.1.0
-    container_name: cctv-auth
-    restart: unless-stopped
-    logging: *logging
-    user: "1000:1000"
-    command: ["auth"]
-    # 해시는 환경변수가 아니라 파일(secrets)로 준다:
-    #  - compose는 .env/env_file 의 `$`를 변수로 해석해 argon2 해시(`$argon2id$...`)를 뭉갠다
-    #  - 환경변수는 `docker inspect`·/proc/<pid>/environ 으로 샌다
-    # 카메라 자격증명이 든 .env 는 주지 않는다. 인증 서비스가 알 이유가 없다.
-    #
-    # ⚠ 비밀번호를 바꾼 뒤 `docker compose up -d auth`는 아무것도 안 한다(설정 미변경).
-    #   `docker compose restart auth` 를 쓸 것.
-    secrets:
-      - auth_hash
-    environment:
-      TZ: Etc/UTC                   # ★
-      CCTV_AUTH_HASH_FILE: /run/secrets/auth_hash
-      CCTV_AUTH_BIND: 0.0.0.0:8090
-      CCTV_SESSION_HOURS: "720"     # 30일. 절대 만료(쓰는 동안 연장 안 됨). restart auth = 전체 로그아웃
-      # ★ 앞단이 HTTPS(리버스 프록시/터널)면 "1". 평문 HTTP로만 접근하면 "0"(안 그러면 쿠키가 안 실려 로그인 불가).
-      CCTV_COOKIE_SECURE: "0"
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8090/login"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-volumes:
-  caddy-data:
-  caddy-config:
-
 secrets:
   auth_hash:
-    file: ./secrets/auth_hash       # scripts/set-password.sh 가 만든다. 권한 600. 커밋 금지.
+    file: ./secrets/auth_hash         # scripts/set-password.sh 가 만든다. 권한 600. 커밋 금지.
+  # notify_url:
+  #   file: ./secrets/notify_url      # 알림을 받을 주소 한 줄. 아는 사람은 누구나 보낼 수 있으니 비밀이다
